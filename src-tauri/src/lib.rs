@@ -78,7 +78,8 @@ fn get_install_guide() -> InstallGuide {
     env::install_guide()
 }
 
-/// Windows 一键启用系统 OpenSSH 客户端
+/// Windows 一键启用系统 OpenSSH 客户端（仅 Windows 编译）
+#[cfg(windows)]
 #[tauri::command]
 fn enable_windows_openssh() -> KhResult<String> {
     let r = env::enable_windows_openssh();
@@ -91,6 +92,16 @@ fn enable_windows_openssh() -> KhResult<String> {
         &r.as_ref().err().map(|e| e.to_string()).unwrap_or_default(),
     );
     r
+}
+
+/// 非 Windows 平台占位实现：保持命令注册结构一致，
+/// 调用时返回明确错误（macOS / Linux 使用系统自带 OpenSSH，无需启用组件）。
+#[cfg(not(windows))]
+#[tauri::command]
+fn enable_windows_openssh() -> KhResult<String> {
+    Err(KhError::Unsupported(
+        "当前平台无需启用系统 OpenSSH 组件".into(),
+    ))
 }
 
 /// 确保 `~/.ssh` 存在（引导流程用）
