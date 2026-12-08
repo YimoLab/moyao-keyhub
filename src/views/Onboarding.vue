@@ -25,8 +25,9 @@ const store = useEnvStore()
 
 const step = ref(1)
 
-/* 引导页没有应用外壳的标题栏，需要自己提供窗口控制 */
+/* 引导页没有应用外壳的标题栏，需要自己提供窗口控制（macOS 除外，用系统交通灯） */
 const isDesktop = api.isBackendAvailable()
+const isMacOS = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)
 let appWindow = null
 if (isDesktop) {
   try {
@@ -285,7 +286,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="kh-onb__head-actions">
         <button
-          v-if="isDesktop"
+          v-if="isDesktop && !isMacOS"
           class="anx-iconbtn"
           aria-label="最小化"
           title="最小化"
@@ -294,7 +295,7 @@ onBeforeUnmount(() => {
           <Icon name="minimize" :size="15" />
         </button>
         <button
-          v-if="isDesktop"
+          v-if="isDesktop && !isMacOS"
           class="anx-iconbtn kh-win-btn--close"
           aria-label="关闭"
           title="关闭"

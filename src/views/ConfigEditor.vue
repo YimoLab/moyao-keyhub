@@ -43,6 +43,8 @@ const saving = ref(false)
 const hosts = ref([])
 /** Raw 模式下的原文 */
 const rawText = ref('')
+/** 文件不存在时，用户点「生成示例配置 / 空白开始」后进入编辑视图 */
+const started = ref(false)
 
 /** 原始快照，用于脏检测与「放弃更改」 */
 const origin = ref({ hosts: [], raw: '' })
@@ -383,10 +385,18 @@ async function createSample() {
     const s = await api.sampleConfig()
     rawText.value = s
     mode.value = 'raw'
+    started.value = true
     toast.push('已生成示例配置，请按需修改后保存', 'info')
   } catch (e) {
     toast.push(e.message || '生成失败', 'danger')
   }
+}
+
+/** 文件不存在时从空白开始编辑 */
+function startBlank() {
+  rawText.value = ''
+  mode.value = 'raw'
+  started.value = true
 }
 
 function fmtTime(s) {
@@ -504,16 +514,16 @@ onMounted(async () => {
       @retry="load"
     />
 
-    <!-- 不存在时引导 -->
+    <!-- 不存在且尚未开始编辑时引导 -->
     <EmptyState
-      v-else-if="!doc?.exists"
+      v-else-if="!doc?.exists && !started"
       icon="file-text"
       title="还没有 SSH config 文件"
       text="config 能让你用简短的别名代替冗长的连接参数"
     >
       <template #actions>
         <button class="anx-btn anx-btn--primary anx-btn--sm" @click="createSample">生成示例配置</button>
-        <button class="anx-btn anx-btn--sm" @click="mode = 'raw'">空白开始</button>
+        <button class="anx-btn anx-btn--sm" @click="startBlank">空白开始</button>
       </template>
     </EmptyState>
 

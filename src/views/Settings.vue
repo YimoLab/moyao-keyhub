@@ -32,6 +32,9 @@ const sys = env.env
 const toast = useToast()
 const { theme, toggleTheme } = useTheme()
 
+/** macOS 使用系统原生标题栏，自绘风格设置不适用 */
+const isMacOS = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)
+
 const themeOptions = [
   { value: 'light', label: '亮色' },
   { value: 'dark', label: '暗色' },
@@ -347,11 +350,11 @@ const platformLabel = computed(() => {
               />
             </div>
 
-            <div class="kh-set-row">
+            <div v-if="!isMacOS" class="kh-set-row">
               <div class="kh-set-main">
                 <div class="kh-set-title">标题栏风格</div>
                 <div class="kh-set-desc">
-                  Windows 与 macOS 两种风格均由墨钥自绘，切换后重启应用生效。
+                  Windows 端由墨钥自绘，切换后重启应用生效。
                 </div>
               </div>
               <SelectMenu

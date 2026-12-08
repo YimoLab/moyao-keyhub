@@ -78,7 +78,8 @@ fn get_install_guide() -> InstallGuide {
     env::install_guide()
 }
 
-/// Windows 一键启用系统 OpenSSH 客户端
+/// Windows 一键启用系统 OpenSSH 客户端（仅 Windows 编译）
+#[cfg(windows)]
 #[tauri::command]
 fn enable_windows_openssh() -> KhResult<String> {
     let r = env::enable_windows_openssh();
@@ -91,6 +92,14 @@ fn enable_windows_openssh() -> KhResult<String> {
         &r.as_ref().err().map(|e| e.to_string()).unwrap_or_default(),
     );
     r
+}
+
+/// 非 Windows 平台占位实现：保持命令注册结构一致，
+/// 转发到 env 层的平台实现（macOS / Linux 返回明确的 Unsupported 错误）。
+#[cfg(not(windows))]
+#[tauri::command]
+fn enable_windows_openssh() -> KhResult<String> {
+    env::enable_windows_openssh()
 }
 
 /// 确保 `~/.ssh` 存在（引导流程用）
@@ -698,6 +707,15 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|_app| {
+            // macOS 使用系统原生窗口装饰：原生标题栏、交通灯与窗口圆角；
+            // Windows 保持无边框窗口 + 前端自绘标题栏。
+            #[cfg(target_os = "macos")]
+            {
+                use tauri::Manager;
+                if let Some(win) = _app.get_webview_window("main") {
+                    let _ = win.set_decorations(true);
+                }
+            }
             // 启动即记录一次会话，便于审计追溯（不记录任何隐私内容）
             audit::log(
                 audit::CAT_SECURITY,
