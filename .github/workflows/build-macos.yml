@@ -38,7 +38,34 @@ jobs:
           # createUpdaterArtifacts 开启后构建时必须提供更新签名私钥，与 Windows 发布共用同一密钥
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npm run tauri build -- --bundles dmg
+        run: |
+          set -o pipefail
+          npm run tauri build -- --bundles dmg 2>&1 | tee build.log
+
+      - name: 输出失败日志摘要（注解）
+        if: failure()
+        shell: bash
+        run: |
+          if [ ! -f build.log ]; then
+            echo "::error::build.log 不存在（失败发生在构建命令启动之前）"
+            exit 0
+          fi
+          echo "=========== 错误行 ==========="
+          grep -nE "(^| )error(\[E[0-9]+\])?:|panicked at|fatal error|Error:" build.log | tail -60 | while IFS= read -r line; do
+            echo "::error::$(printf '%s' \"$line\" | cut -c1-900)"
+          done
+          echo "=========== 最后 40 行 ==========="
+          tail -40 build.log | while IFS= read -r line; do
+            echo "::error::$(printf '%s' \"$line\" | cut -c1-900)"
+          done
+
+      - name: 上传构建日志（失败时）
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: warn
 
       - name: 显示构建产物
         shell: bash
