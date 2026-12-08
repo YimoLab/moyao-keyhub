@@ -152,7 +152,7 @@ fn which(name: &str) -> Option<PathBuf> {
     #[cfg(windows)]
     let out = perms::hidden_command("where").arg(&probe).output().ok();
     #[cfg(not(windows))]
-    let out = Command::new("sh")
+    let out = perms::hidden_command("sh")
         .args(["-c", &format!("command -v {name}")])
         .output()
         .ok();
