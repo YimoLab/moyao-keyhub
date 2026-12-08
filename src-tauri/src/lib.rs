@@ -95,13 +95,11 @@ fn enable_windows_openssh() -> KhResult<String> {
 }
 
 /// 非 Windows 平台占位实现：保持命令注册结构一致，
-/// 调用时返回明确错误（macOS / Linux 使用系统自带 OpenSSH，无需启用组件）。
+/// 转发到 env 层的平台实现（macOS / Linux 返回明确的 Unsupported 错误）。
 #[cfg(not(windows))]
 #[tauri::command]
 fn enable_windows_openssh() -> KhResult<String> {
-    Err(KhError::Unsupported(
-        "当前平台无需启用系统 OpenSSH 组件".into(),
-    ))
+    env::enable_windows_openssh()
 }
 
 /// 确保 `~/.ssh` 存在（引导流程用）
