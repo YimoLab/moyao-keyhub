@@ -1,0 +1,56 @@
+name: Build macOS Intel
+
+# 在 GitHub 托管的 Intel Mac（x86_64）机器上构建 macOS DMG 安装包。
+# 触发方式：
+#   1. 推送到 ci/macos-intel-build 分支时自动构建（无需额外授权，用于临时出包）
+#   2. 合并到默认分支后，可在 Actions 页面手动 Run workflow
+on:
+  push:
+    branches:
+      - ci/macos-intel-build
+  workflow_dispatch:
+
+jobs:
+  build-macos-intel:
+    name: 构建 macOS Intel (x86_64) 安装包
+    runs-on: macos-15-intel
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: 安装前端依赖
+        run: npm ci
+
+      - name: 构建 macOS 安装包（DMG）
+        env:
+          # createUpdaterArtifacts 开启后构建时必须提供更新签名私钥，与 Windows 发布共用同一密钥
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npm run tauri build -- --bundles dmg
+
+      - name: 显示构建产物
+        shell: bash
+        run: |
+          set -euo pipefail
+          find src-tauri/target/release/bundle -maxdepth 2 -type f | sort
+
+      - name: 上传安装包
+        uses: actions/upload-artifact@v4
+        with:
+          name: keyhub-macos-intel
+          path: |
+            src-tauri/target/release/bundle/dmg/*.dmg
+            src-tauri/target/release/bundle/macos/*
+          if-no-files-found: error
