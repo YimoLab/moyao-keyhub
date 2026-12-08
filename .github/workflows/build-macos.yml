@@ -54,16 +54,16 @@ jobs:
           python3 - <<'PY'
           import re
           data = open("build.log", "rb").read().decode("utf-8", "replace")
-          clean = re.sub(r"\[[0-9;]*m", "", data)
+          clean = re.sub(r"\x1b\[[0-9;]*m", "", data)
           open("build.plain.log", "w", encoding="utf-8").write(clean)
           PY
           echo "=========== 错误行 ==========="
           grep -nE "error(\[E[0-9]+\])?:|panicked at|fatal error" build.plain.log | head -40 | while IFS= read -r line; do
-            echo "::error::$(printf '%s' \"$line\" | cut -c1-900)"
+            echo "::error::$(printf '%s' "$line" | cut -c1-900)"
           done
           echo "=========== 最后 60 行 ==========="
           tail -60 build.plain.log | while IFS= read -r line; do
-            echo "::error::$(printf '%s' \"$line\" | cut -c1-900)"
+            echo "::error::$(printf '%s' "$line" | cut -c1-900)"
           done
 
       - name: 上传构建日志（失败时）
@@ -85,6 +85,7 @@ jobs:
         with:
           name: keyhub-macos-intel
           path: |
+            src-tauri/target/release/dmg/*.dmg
             src-tauri/target/release/bundle/dmg/*.dmg
             src-tauri/target/release/bundle/macos/*
           if-no-files-found: error
