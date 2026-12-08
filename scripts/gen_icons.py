@@ -75,6 +75,21 @@ def make_icon(px):
     return img.resize((px, px), Image.LANCZOS)
 
 
+def make_macos_icon(px=1024):
+    """macOS 版图标：主体约占画布 80%，四周留白约 10%（Apple 图标模板比例）。
+
+    Dock / Finder 按整张画布缩放图标，满画布绘制会显得比标准应用大一圈，
+    因此在 1024 画布上把内容缩至 824px 居中放。
+    """
+    base = make_icon(px)
+    bbox = base.getchannel("A").getbbox()
+    content = base.crop(bbox).resize((824, 824), Image.LANCZOS)
+    canvas = Image.new("RGBA", (px, px), (0, 0, 0, 0))
+    off = (px - 824) // 2
+    canvas.paste(content, (off, off), content)
+    return canvas
+
+
 def main():
     sizes = {
         "32x32.png": 32,
@@ -111,8 +126,11 @@ def main():
     )
 
     # ICNS：macOS
+    # macOS 图标规范：主体约占画布 80%、四周留白约 10%。
+    # Dock / Finder 按整张画布缩放图标，满画布会导致视觉上比其它应用大一圈，
+    # 因此 icns 单独走带留白的版本（Windows 的 PNG / ICO 仍保持满内容）。
     try:
-        cache[512].save(os.path.join(OUT, "icon.icns"), format="ICNS")
+        make_macos_icon().save(os.path.join(OUT, "icon.icns"), format="ICNS")
     except Exception as e:
         print("ICNS_WARN:", e)
 
