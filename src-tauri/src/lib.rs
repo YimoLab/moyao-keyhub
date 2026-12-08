@@ -726,6 +726,64 @@ pub fn run() {
                     }
                 }
             }
+            // macOS 系统菜单栏中文化（Tauri 默认菜单为英文）。
+            // 预定义项沿用系统行为（撤销/拷贝/粘贴等走系统剪贴板与响应链），
+            // 这里只替换展示文本，不改语义。
+            #[cfg(target_os = "macos")]
+            {
+                use tauri::menu::{MenuBuilder, PredefinedMenuItem, SubmenuBuilder};
+
+                let app_menu = SubmenuBuilder::new(_app, "墨钥 KeyHub")
+                    .item(&PredefinedMenuItem::about(
+                        _app,
+                        Some("关于 墨钥 KeyHub"),
+                        None,
+                    )?)
+                    .separator()
+                    .item(&PredefinedMenuItem::services(_app, Some("服务"))?)
+                    .separator()
+                    .item(&PredefinedMenuItem::hide(_app, Some("隐藏 墨钥 KeyHub"))?)
+                    .item(&PredefinedMenuItem::hide_others(_app, Some("隐藏其他"))?)
+                    .item(&PredefinedMenuItem::show_all(_app, Some("显示全部"))?)
+                    .separator()
+                    .item(&PredefinedMenuItem::quit(_app, Some("退出 墨钥 KeyHub"))?)
+                    .build()?;
+
+                let file_menu = SubmenuBuilder::new(_app, "文件")
+                    .item(&PredefinedMenuItem::close_window(_app, Some("关闭窗口"))?)
+                    .build()?;
+
+                let edit_menu = SubmenuBuilder::new(_app, "编辑")
+                    .item(&PredefinedMenuItem::undo(_app, Some("撤销"))?)
+                    .item(&PredefinedMenuItem::redo(_app, Some("重做"))?)
+                    .separator()
+                    .item(&PredefinedMenuItem::cut(_app, Some("剪切"))?)
+                    .item(&PredefinedMenuItem::copy(_app, Some("拷贝"))?)
+                    .item(&PredefinedMenuItem::paste(_app, Some("粘贴"))?)
+                    .item(&PredefinedMenuItem::select_all(_app, Some("全选"))?)
+                    .build()?;
+
+                let view_menu = SubmenuBuilder::new(_app, "视图")
+                    .item(&PredefinedMenuItem::fullscreen(_app, Some("进入全屏幕"))?)
+                    .build()?;
+
+                let window_menu = SubmenuBuilder::new(_app, "窗口")
+                    .item(&PredefinedMenuItem::minimize(_app, Some("最小化"))?)
+                    .item(&PredefinedMenuItem::maximize(_app, Some("缩放"))?)
+                    .build()?;
+
+                let help_menu = SubmenuBuilder::new(_app, "帮助").build()?;
+
+                let menu = MenuBuilder::new(_app)
+                    .item(&app_menu)
+                    .item(&file_menu)
+                    .item(&edit_menu)
+                    .item(&view_menu)
+                    .item(&window_menu)
+                    .item(&help_menu)
+                    .build()?;
+                _app.set_menu(menu)?;
+            }
             // 启动即记录一次会话，便于审计追溯（不记录任何隐私内容）
             audit::log(
                 audit::CAT_SECURITY,

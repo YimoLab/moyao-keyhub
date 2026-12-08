@@ -96,7 +96,10 @@ const checks = computed(() => {
       value: badPerms.length ? `${badPerms.length} 项异常` : '全部合规',
       expect: '私钥应为 600',
       detail: badPerms.length
-        ? 'OpenSSH 可能拒绝加载权限过宽的私钥，且存在被读取风险'
+        ? `OpenSSH 可能拒绝加载权限过宽的私钥，且存在被读取风险（${badPerms
+            .slice(0, 3)
+            .map((p) => p.prettyPath)
+            .join('、')}${badPerms.length > 3 ? ' 等' : ''}）`
         : '所有密钥文件仅属主可读写',
       action: badPerms.length ? 'fix-perms' : null,
       actionLabel: `修复 ${badPerms.length} 项`,
@@ -214,9 +217,19 @@ async function runCheckAction(action) {
     busy.value = 'fix-perms'
     try {
       const n = await api.fixAllPermissions()
-      toast.push(`已修复 ${n} 项权限`, 'success')
       await loadAll()
       await store.refreshEnv()
+      const remain = (perms.value || []).filter((p) => p.needFix)
+      if (remain.length) {
+        // 修复后仍有异常：直接列出具体文件，便于定位（如文件属主不是当前用户）
+        const names = remain.slice(0, 3).map((p) => p.prettyPath).join('、')
+        toast.push(
+          `已修复 ${n} 项，仍有 ${remain.length} 项无法修复：${names}${remain.length > 3 ? ' 等' : ''}`,
+          'danger'
+        )
+      } else {
+        toast.push(`已修复 ${n} 项权限`, 'success')
+      }
     } catch (e) {
       toast.push(e.message || '修复失败', 'danger')
     } finally {
