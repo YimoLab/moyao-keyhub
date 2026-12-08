@@ -714,6 +714,16 @@ pub fn run() {
                 use tauri::Manager;
                 if let Some(win) = _app.get_webview_window("main") {
                     let _ = win.set_decorations(true);
+                    // 13 寸级小屏（逻辑分辨率约 1400x900）上固定的 1280x820
+                    // 会几乎铺满屏幕，初始尺寸改为按屏幕自适应：
+                    // 大屏仍保持 1280x820，下限由 minWidth/minHeight 兜底。
+                    if let Ok(Some(mon)) = win.current_monitor() {
+                        let s = mon.size().to_logical::<f64>(mon.scale_factor());
+                        let w = (s.width * 0.85).clamp(960.0, 1280.0);
+                        let h = (s.height * 0.84).clamp(640.0, 820.0);
+                        let _ = win.set_size(tauri::LogicalSize::new(w, h));
+                        let _ = win.center();
+                    }
                 }
             }
             // 启动即记录一次会话，便于审计追溯（不记录任何隐私内容）
