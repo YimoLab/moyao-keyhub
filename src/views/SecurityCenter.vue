@@ -666,7 +666,7 @@ onMounted(async () => {
               <button
                 v-if="c.action"
                 class="anx-btn anx-btn--ghost anx-btn--sm"
-                :disabled="busy"
+                :disabled="!!busy"
                 @click="runCheckAction(c.action)"
               >
                 <span v-if="busy && busy === c.action" class="anx-btn__spinner" />
