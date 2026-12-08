@@ -33,26 +33,28 @@ const agentShort = computed(() => {
 const isBare = computed(() => route.meta.bare === true)
 
 /* ══════ 标题栏风格 ══════
- * 两种都是自绘，窗口保持无边框：
+ * macOS 使用系统原生标题栏（交通灯、圆角由系统绘制），不渲染自绘标题栏；
+ * Windows 保持无边框窗口，由前端自绘：
  *   windows — 最小化 / 最大化 / 关闭在右上角
- *   mac     — 红黄绿交通灯在左上角
- * 偏好 titlebarStyle：auto（Windows/Linux 用 windows，macOS 用 mac）| windows | mac。
+ *   mac     — 红黄绿交通灯在左上角（Windows 上也可选此风格）
+ * 偏好 titlebarStyle：仅 Windows 生效（auto/windows → windows 风格，mac → mac 风格）。
  * 风格在启动时冻结；设置页切换后提示重启，重启才会重新解析。
- * ?chrome=mac|windows 仅用于开发预览，不写入偏好。 */
+ * ?chrome=mac|windows|native 仅用于开发预览，不写入偏好。 */
 const isMacOS = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)
 const bootChrome = ref('')
 
 function resolveChrome() {
+  // macOS 固定使用系统原生标题栏，忽略自绘风格偏好
+  if (isMacOS) return 'native'
   const pref = store.rawPrefs.titlebarStyle || 'auto'
   if (pref === 'mac') return 'mac'
-  if (pref === 'windows' || pref === 'native') return 'windows'
-  return isMacOS ? 'mac' : 'windows'
+  return 'windows'
 }
 
 const chrome = computed(() => {
   const preview = route.query.chrome
-  if (preview === 'mac' || preview === 'windows') return preview
-  return bootChrome.value || 'windows'
+  if (preview === 'mac' || preview === 'windows' || preview === 'native') return preview
+  return bootChrome.value || (isMacOS ? 'native' : 'windows')
 })
 const searchValue = ref('')
 const searchInput = ref(null)
@@ -219,10 +221,11 @@ function onSearchKey(e) {
     <RouteFade />
   </div>
 
-  <div v-else class="anx-shell" :class="{ 'kh-has-titlebar': isDesktop }">
-    <!-- ══════ 独立标题栏：只放窗口控制，不混入导航栏 ══════ -->
+  <div v-else class="anx-shell" :class="{ 'kh-has-titlebar': isDesktop && chrome !== 'native' }">
+    <!-- ══════ 独立标题栏：只放窗口控制，不混入导航栏 ══════
+         macOS 使用系统原生标题栏，不渲染这一层 -->
     <header
-      v-if="isDesktop"
+      v-if="isDesktop && chrome !== 'native'"
       class="kh-titlebar"
       :class="'kh-titlebar--' + chrome"
       data-tauri-drag-region

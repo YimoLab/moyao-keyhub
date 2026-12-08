@@ -707,6 +707,15 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|_app| {
+            // macOS 使用系统原生窗口装饰：原生标题栏、交通灯与窗口圆角；
+            // Windows 保持无边框窗口 + 前端自绘标题栏。
+            #[cfg(target_os = "macos")]
+            {
+                use tauri::Manager;
+                if let Some(win) = _app.get_webview_window("main") {
+                    let _ = win.set_decorations(true);
+                }
+            }
             // 启动即记录一次会话，便于审计追溯（不记录任何隐私内容）
             audit::log(
                 audit::CAT_SECURITY,
