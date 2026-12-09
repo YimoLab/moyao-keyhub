@@ -237,7 +237,7 @@ onMounted(runDetect)
           <div v-if="!detecting && c.key === 'git' && c.ok" class="kh-actions">
             <button
               class="anx-btn anx-btn--sm"
-              @click="router.push({ name: 'settings', hash: '#git-identity' })"
+              @click="router.push({ name: 'git-config' })"
             >
               设置 Git 身份
             </button>

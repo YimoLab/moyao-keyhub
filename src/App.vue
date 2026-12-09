@@ -86,6 +86,7 @@ function winClose() {
 const NAV = [
   { name: 'key-vault', label: '密钥库', icon: 'key' },
   { name: 'config', label: 'SSH Config', icon: 'file-text' },
+  { name: 'git-config', label: 'Git 配置', icon: 'branch' },
   { name: 'diagnostics', label: '连接测试', icon: 'activity' },
   { name: 'security', label: '安全中心', icon: 'shield' },
 ]
@@ -115,6 +116,7 @@ const bootVariant = computed(() => {
     {
       '/key-vault': 'vault',
       '/config': 'config',
+      '/git': 'settings',
       '/security': 'security',
       '/diagnostics': 'diagnostics',
       '/env-check': 'env',

@@ -8,7 +8,7 @@
  *
  * 安全红线：strictCsprng 为强制项，UI 上锁定不可关闭，并注明原因。
  */
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import Icon from '../design/vue/ui/Icon.vue'
 import PageHead from '../design/vue/ui/PageHead.vue'
 import FieldInput from '../design/vue/ui/FieldInput.vue'
@@ -18,7 +18,6 @@ import KvList from '../design/vue/ui/KvList.vue'
 import AppModal from '../components/AppModal.vue'
 import PageSkeleton from '../components/PageSkeleton.vue'
 import BrandMark from '../components/BrandMark.vue'
-import AlertBox from '../design/vue/ui/AlertBox.vue'
 import { getVersion } from '@tauri-apps/api/app'
 import { invoke } from '@tauri-apps/api/core'
 import { checkForUpdates, updateState } from '../lib/updater.js'
@@ -26,15 +25,12 @@ import { useEnvStore } from '../lib/store.js'
 import * as api from '../lib/api.js'
 import { useToast } from '../lib/toast.js'
 import { useTheme } from '../lib/theme.js'
-import { useRoute } from 'vue-router'
-import { open } from '@tauri-apps/plugin-dialog'
 
 const env = useEnvStore()
 /** 环境摘要的只读快照，模板里少写一层链 */
 const sys = env.env
 const toast = useToast()
 const { theme, toggleTheme } = useTheme()
-const route = useRoute()
 
 /** macOS 使用系统原生标题栏，自绘风格设置不适用 */
 const isMacOS = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)
@@ -205,123 +201,6 @@ function syncDraft() {
   draft.auditRetentionDays = p.value.auditRetentionDays
 }
 
-/* ── Git 身份 ──────────────────────────────────────────────── */
-const gitConfig = ref(null)
-const gitLoading = ref(false)
-const gitError = ref('')
-const gitSaving = ref(false)
-const gitGlobalDraft = reactive({ name: '', email: '' })
-
-const gitProjectPath = ref('')
-const gitProject = ref(null)
-const gitProjectDraft = reactive({ name: '', email: '' })
-const gitProjectBusy = ref(false)
-
-/** 读取全局 Git 身份（~/.gitconfig） */
-async function loadGitIdentity() {
-  gitLoading.value = true
-  gitError.value = ''
-  try {
-    const cfg = await api.readGitConfig()
-    gitConfig.value = cfg
-    gitGlobalDraft.name = cfg.user?.name || ''
-    gitGlobalDraft.email = cfg.user?.email || ''
-  } catch (e) {
-    gitError.value = e.message || String(e)
-  } finally {
-    gitLoading.value = false
-  }
-}
-
-/** 保存全局身份：git config --global user.name / user.email */
-async function saveGitGlobal() {
-  gitSaving.value = true
-  try {
-    const cfg = await api.writeGitUser(gitGlobalDraft.name.trim(), gitGlobalDraft.email.trim())
-    gitConfig.value = cfg
-    gitGlobalDraft.name = cfg.user?.name || ''
-    gitGlobalDraft.email = cfg.user?.email || ''
-    toast('已保存全局 Git 身份')
-    env.refreshEnv().catch(() => {})
-  } catch (e) {
-    toast(`保存失败：${e.message || e}`, 'danger')
-  } finally {
-    gitSaving.value = false
-  }
-}
-
-/** 选择项目目录并读取其 Git 身份 */
-async function pickGitProject() {
-  if (!api.isBackendAvailable()) {
-    toast('后端未连接，暂时无法选择目录', 'danger')
-    return
-  }
-  try {
-    const picked = await open({
-      directory: true,
-      multiple: false,
-      title: '选择 Git 项目目录',
-    })
-    if (!picked || typeof picked !== 'string') return
-    await loadGitProject(picked)
-  } catch (e) {
-    toast(`选择目录失败：${e.message || e}`, 'danger')
-  }
-}
-
-async function loadGitProject(path) {
-  gitProjectBusy.value = true
-  try {
-    const info = await api.gitReadProject(path)
-    gitProjectPath.value = path
-    gitProject.value = info
-    gitProjectDraft.name = info.localName || ''
-    gitProjectDraft.email = info.localEmail || ''
-  } catch (e) {
-    gitProject.value = null
-    gitProjectPath.value = ''
-    toast(`读取项目失败：${e.message || e}`, 'danger')
-  } finally {
-    gitProjectBusy.value = false
-  }
-}
-
-/** 保存项目级身份：git config --local user.name / user.email */
-async function saveGitProject() {
-  gitProjectBusy.value = true
-  try {
-    const info = await api.gitWriteProjectUser(
-      gitProjectPath.value,
-      gitProjectDraft.name.trim(),
-      gitProjectDraft.email.trim(),
-    )
-    gitProject.value = info
-    gitProjectDraft.name = info.localName || ''
-    gitProjectDraft.email = info.localEmail || ''
-    toast('已保存项目级 Git 身份')
-  } catch (e) {
-    toast(`保存失败：${e.message || e}`, 'danger')
-  } finally {
-    gitProjectBusy.value = false
-  }
-}
-
-/** 清除项目级身份，回退到全局 */
-async function clearGitProject() {
-  gitProjectBusy.value = true
-  try {
-    const info = await api.gitClearProjectUser(gitProjectPath.value)
-    gitProject.value = info
-    gitProjectDraft.name = ''
-    gitProjectDraft.email = ''
-    toast('已清除项目级身份，将继承全局设置')
-  } catch (e) {
-    toast(`清除失败：${e.message || e}`, 'danger')
-  } finally {
-    gitProjectBusy.value = false
-  }
-}
-
 /* ── 数据目录 / 维护 ─────────────────────────────────────────── */
 /** 后端 get_paths 字段：sshDir/appData/config/backups/configBackups/audit/prefs/home */
 const dataDir = computed(() => paths.value?.appData || '')
@@ -393,38 +272,35 @@ function cancelConfirm() {
   d?.onCancel?.()
 }
 
-/** 从环境自检带锚点跳转时，等设置面板渲染后再定位 */
-function scrollToGitIdentity() {
-  if (!window.location.hash.includes('git-identity')) return
-  const locate = () => {
-    document.getElementById('git-identity')?.scrollIntoView({ block: 'start' })
-  }
-  nextTick(locate)
-  // 主区域从骨架切换为真实内容时会重置滚动；布局稳定后补一次瞬时定位
-  setTimeout(locate, 400)
-}
-
 onMounted(async () => {
   if (!env.prefs.loaded) await env.loadPrefs()
   syncDraft()
   loadPaths()
   loadBackups()
-  loadGitIdentity()
   try {
     appVersion.value = await getVersion()
   } catch {
-    appVersion.value = '0.2.12'
+    appVersion.value = '0.2.13'
   }
-  scrollToGitIdentity()
 })
 
 watch(() => env.prefs.loaded, syncDraft)
-watch(
-  () => env.prefs.loaded,
-  (loaded) => {
-    if (loaded) scrollToGitIdentity()
-  },
-)
+
+/** 上次检查更新的时间与结果（启动自动检查也会更新） */
+const lastCheckLabel = computed(() => {
+  const at = updateState.lastCheckAt
+  if (!at) return ''
+  const time = new Date(at).toLocaleString('zh-CN', { hour12: false })
+  const result =
+    updateState.lastResult === 'latest'
+      ? '已是最新版本'
+      : updateState.lastResult === 'update'
+        ? `发现新版本 v${updateState.update?.version || ''}`
+        : updateState.lastResult === 'error'
+          ? '检查失败'
+          : '已完成'
+  return `上次检查：${time} · ${result}`
+})
 
 const platformLabel = computed(() => {
   if (sys.error) return '未知'
@@ -564,139 +440,6 @@ const platformLabel = computed(() => {
                 <span class="anx-switch__track" />
               </label>
             </div>
-          </div>
-        </section>
-
-        <!-- Git 身份 -->
-        <section id="git-identity" class="anx-panel">
-          <div class="anx-panel__head">
-            <div><h2>Git 身份</h2><p>提交时使用的 user.name / user.email</p></div>
-          </div>
-          <div class="anx-panel__body kh-settings-body">
-            <AlertBox
-              v-if="gitError"
-              tone="danger"
-              title="Git 身份读取失败"
-              :lines="[gitError]"
-            />
-
-            <AlertBox
-              v-else-if="gitConfig && !gitConfig.available"
-              tone="warn"
-              title="未检测到 Git"
-              text="安装 Git 后才能设置提交身份；可先到环境自检查看安装指引。"
-            />
-
-            <div class="anx-field kh-field">
-              <span class="anx-field__label">全局身份</span>
-              <p class="kh-set-desc">
-                写入 <code class="kh-code-inline">~/.gitconfig</code>，对所有未单独设置身份的项目生效。
-              </p>
-            </div>
-            <FieldInput
-              v-model="gitGlobalDraft.name"
-              label="用户名（user.name）"
-              placeholder="例如 Zhang San"
-              :spellcheck="false"
-              :disabled="gitLoading || gitSaving"
-            />
-            <FieldInput
-              v-model="gitGlobalDraft.email"
-              label="邮箱（user.email）"
-              type="email"
-              placeholder="you@example.com"
-              :spellcheck="false"
-              :disabled="gitLoading || gitSaving"
-            />
-            <div class="kh-actions">
-              <button
-                class="anx-btn anx-btn--primary anx-btn--sm"
-                :disabled="gitLoading || gitSaving"
-                @click="saveGitGlobal"
-              >
-                <span v-if="gitSaving" class="anx-btn__spinner" />
-                {{ gitSaving ? '保存中…' : '保存全局身份' }}
-              </button>
-            </div>
-
-            <div class="anx-field kh-field">
-              <span class="anx-field__label">项目身份</span>
-              <p class="kh-set-desc">
-                只对所选仓库生效，写入该仓库的 <code class="kh-code-inline">.git/config</code>，不影响其它项目。
-              </p>
-            </div>
-            <div class="kh-actions kh-wrap">
-              <button class="anx-btn anx-btn--sm" :disabled="gitProjectBusy" @click="pickGitProject">
-                <span v-if="gitProjectBusy" class="anx-btn__spinner" />
-                <Icon v-else name="folder" :size="15" />
-                {{ gitProjectPath ? '重新选择目录' : '选择项目目录' }}
-              </button>
-              <span v-if="gitProjectPath" class="kh-fine kh-mono" style="word-break: break-all">
-                {{ gitProjectPath }}
-              </span>
-            </div>
-
-            <template v-if="gitProject">
-              <p v-if="!gitProject.isRepo" class="kh-fine">
-                该目录不是 Git 仓库（未找到 .git），请选择项目根目录或仓库内的任意子目录。
-              </p>
-              <template v-else>
-                <p class="kh-fine">
-                  仓库根：<span class="kh-mono">{{ gitProject.root }}</span>
-                </p>
-                <FieldInput
-                  v-model="gitProjectDraft.name"
-                  label="项目用户名（user.name）"
-                  :placeholder="
-                    gitProject.effectiveName ? `继承全局：${gitProject.effectiveName}` : '未设置'
-                  "
-                  :hint="
-                    gitProject.localName
-                      ? '当前已设置项目级值'
-                      : gitProject.effectiveName
-                        ? '当前继承全局身份；填写并保存后会覆盖本项目'
-                        : '项目和全局都未设置，提交前 git 会报错'
-                  "
-                  :spellcheck="false"
-                  :disabled="gitProjectBusy"
-                />
-                <FieldInput
-                  v-model="gitProjectDraft.email"
-                  label="项目邮箱（user.email）"
-                  type="email"
-                  :placeholder="
-                    gitProject.effectiveEmail ? `继承全局：${gitProject.effectiveEmail}` : '未设置'
-                  "
-                  :hint="
-                    gitProject.localEmail
-                      ? '当前已设置项目级值'
-                      : gitProject.effectiveEmail
-                        ? '当前继承全局身份；填写并保存后会覆盖本项目'
-                        : '项目和全局都未设置，提交前 git 会报错'
-                  "
-                  :spellcheck="false"
-                  :disabled="gitProjectBusy"
-                />
-                <div class="kh-actions kh-wrap">
-                  <button
-                    class="anx-btn anx-btn--primary anx-btn--sm"
-                    :disabled="gitProjectBusy"
-                    @click="saveGitProject"
-                  >
-                    <span v-if="gitProjectBusy" class="anx-btn__spinner" />
-                    保存项目身份
-                  </button>
-                  <button
-                    v-if="gitProject.localName || gitProject.localEmail"
-                    class="anx-btn anx-btn--ghost anx-btn--sm"
-                    :disabled="gitProjectBusy"
-                    @click="clearGitProject"
-                  >
-                    清除项目级设置
-                  </button>
-                </div>
-              </template>
-            </template>
           </div>
         </section>
 
@@ -926,8 +669,8 @@ const platformLabel = computed(() => {
               <div class="kh-set-main">
                 <div class="kh-set-title">启动时自动检查更新</div>
                 <div class="kh-set-desc">
-                  默认关闭。开启后启动 5 秒检查一次，6 小时内不重复；
-                  只访问 GitHub 的版本文件，不上传任何信息。
+                  默认开启。启动 5 秒后自动检查一次，结果会在这里显示；
+                  发现新版本会弹窗提示。只访问 GitHub 的版本文件，不上传任何信息。
                 </div>
               </div>
               <label class="anx-switch">
@@ -948,6 +691,7 @@ const platformLabel = computed(() => {
               <Icon v-else name="refresh" :size="14" />
               {{ updateState.checking ? '检查中…' : '立即检查更新' }}
             </button>
+            <p class="kh-fine">{{ lastCheckLabel || '尚未检查过更新。' }}</p>
             <p class="kh-fine">
               更新包会先用内置公钥校验签名，校验失败不会安装；安装完成后应用自动重启。
             </p>

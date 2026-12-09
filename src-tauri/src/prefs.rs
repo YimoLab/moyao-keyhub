@@ -63,7 +63,7 @@ impl Default for Prefs {
         Prefs {
             theme: "system".into(),
             titlebar_style: "auto".into(),
-            auto_check_updates: false,
+            auto_check_updates: true,
             locale: "zh-CN".into(),
             auto_fix_perms: true,
             auto_backup_config: true,

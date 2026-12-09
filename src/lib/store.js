@@ -39,7 +39,7 @@ const prefs = reactive({
   available: false,
   theme: 'system',
   titlebarStyle: 'auto',
-  autoCheckUpdates: false,
+  autoCheckUpdates: true,
   locale: 'zh-CN',
   autoFixPerms: true,
   autoBackupConfig: true,
@@ -158,6 +158,17 @@ async function loadPrefs() {
     Object.assign(prefs, p)
     prefs.loaded = true
     prefs.available = true
+    /* 一次性迁移：旧版本默认关闭启动检查，用户从未看到检查结果。
+       升级后默认开启一次；之后用户手动关闭则保持关闭。 */
+    try {
+      const KEY = 'keyhub.update.autoMigrated.v1'
+      if (!localStorage.getItem(KEY)) {
+        if (!prefs.autoCheckUpdates) await savePrefs({ autoCheckUpdates: true })
+        localStorage.setItem(KEY, '1')
+      }
+    } catch {
+      /* 迁移失败不阻塞启动 */
+    }
     return p
   } catch {
     prefs.loaded = true

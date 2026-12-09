@@ -17,6 +17,7 @@ import ConfigEditor from './views/ConfigEditor.vue'
 import Diagnostics from './views/Diagnostics.vue'
 import SecurityCenter from './views/SecurityCenter.vue'
 import Settings from './views/Settings.vue'
+import GitConfig from './views/GitConfig.vue'
 import { useEnvStore } from './lib/store.js'
 
 const router = createRouter({
@@ -28,6 +29,7 @@ const router = createRouter({
     { path: '/env-check', name: 'env-check', component: EnvCheck },
     { path: '/key-vault', name: 'key-vault', component: KeyVault },
     { path: '/config', name: 'config', component: ConfigEditor },
+    { path: '/git', name: 'git-config', component: GitConfig },
     { path: '/diagnostics', name: 'diagnostics', component: Diagnostics },
     { path: '/security', name: 'security', component: SecurityCenter },
     { path: '/settings', name: 'settings', component: Settings },

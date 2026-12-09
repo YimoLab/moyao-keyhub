@@ -14,8 +14,6 @@ import * as api from './api'
 import { toast } from './toast'
 
 const LAST_CHECK_KEY = 'keyhub.update.lastCheck'
-/** 自动检查的最小间隔：6 小时，避免每次启动都请求 */
-const AUTO_INTERVAL = 6 * 60 * 60 * 1000
 
 export const updateState = reactive({
   open: false,
@@ -28,7 +26,18 @@ export const updateState = reactive({
   downloaded: 0,
   contentLength: 0,
   error: '',
+  /** 最近一次检查结果：'' | 'latest' | 'update' | 'error' */
+  lastResult: '',
+  /** 最近一次检查完成时间（毫秒） */
+  lastCheckAt: 0,
 })
+
+/** 从本地恢复上次检查时间，供设置页展示 */
+try {
+  updateState.lastCheckAt = Number(localStorage.getItem(LAST_CHECK_KEY) || 0)
+} catch {
+  /* localStorage 不可用时忽略 */
+}
 
 let inflight = null
 
@@ -40,7 +49,7 @@ export function useUpdater() {
  * 检查更新。
  * silent=true 时不弹「已是最新 / 检查失败」提示（用于启动自动检查）。
  */
-export async function checkForUpdates({ silent = false } = {}) {
+export async function checkForUpdates({ silent = false, auto = false } = {}) {
   if (!api.isBackendAvailable()) {
     if (!silent) toast('浏览器预览模式无法检查更新', 'info')
     return null
@@ -58,9 +67,13 @@ export async function checkForUpdates({ silent = false } = {}) {
         /* localStorage 不可用时忽略 */
       }
       if (!update) {
-        if (!silent) toast('已是最新版本', 'success')
+        updateState.lastResult = 'latest'
+        updateState.lastCheckAt = Date.now()
+        if (!silent) toast(auto ? '已检查更新：当前已是最新版本' : '已是最新版本', 'success')
         return null
       }
+      updateState.lastResult = 'update'
+      updateState.lastCheckAt = Date.now()
       updateState.update = {
         version: update.version,
         currentVersion: update.currentVersion,
@@ -69,10 +82,13 @@ export async function checkForUpdates({ silent = false } = {}) {
         raw: markRaw(update),
       }
       updateState.open = true
+      if (auto) toast(`发现新版本 v${update.version}`, 'info')
       return update
     } catch (e) {
       updateState.error = e?.message || String(e)
-      if (!silent) toast(`检查更新失败：${updateState.error}`, 'danger')
+      updateState.lastResult = 'error'
+      updateState.lastCheckAt = Date.now()
+      if (!silent) toast(`检查更新失败：${updateState.error}`, auto ? 'info' : 'danger')
       return null
     } finally {
       updateState.checking = false
@@ -138,18 +154,11 @@ export function dismissUpdate() {
   updateState.open = false
 }
 
-/** 启动后的自动检查：只在用户开启时执行，且 6 小时内不重复请求 */
+/** 启动后的自动检查：用户开启时每次启动检查一次，结果会提示并记录到设置页 */
 export function maybeAutoCheck(prefs) {
   if (!prefs?.autoCheckUpdates) return
-  let last = 0
-  try {
-    last = Number(localStorage.getItem(LAST_CHECK_KEY) || 0)
-  } catch {
-    last = 0
-  }
-  if (Date.now() - last < AUTO_INTERVAL) return
   setTimeout(() => {
-    checkForUpdates({ silent: true })
+    checkForUpdates({ auto: true })
   }, 5000)
 }
 
