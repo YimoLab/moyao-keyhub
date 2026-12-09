@@ -30,7 +30,7 @@ const env = useEnvStore()
 /** 环境摘要的只读快照，模板里少写一层链 */
 const sys = env.env
 const toast = useToast()
-const { theme, toggleTheme } = useTheme()
+const { themeMode, setThemeMode } = useTheme()
 
 /** macOS 使用系统原生标题栏，自绘风格设置不适用 */
 const isMacOS = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)
@@ -38,6 +38,7 @@ const isMacOS = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgen
 const themeOptions = [
   { value: 'light', label: '亮色' },
   { value: 'dark', label: '暗色' },
+  { value: 'system', label: '跟随系统' },
 ]
 const densityOptions = [
   { value: 'comfortable', label: '舒适（默认）' },
@@ -121,8 +122,10 @@ function onNumber(key, min, max) {
 
 /* ── 主题 ───────────────────────────────────────────────────── */
 function setTheme(next) {
-  if (theme.value !== next) toggleTheme()
-  patch({ theme: next })
+  setThemeMode(next)
+  patch({ theme: next }).then((ok) => {
+    if (!ok) setThemeMode(env.rawPrefs.theme)
+  })
 }
 
 /* ── 标题栏风格（窗口装饰在启动时应用，切换后需重启） ───────── */
@@ -185,9 +188,7 @@ function resetPrefs() {
         Object.assign(env.rawPrefs, fresh)
         syncDraft()
         toast('已恢复默认设置')
-        if (fresh.theme && fresh.theme !== theme.value) {
-          document.documentElement.setAttribute('data-theme', fresh.theme)
-        }
+        if (fresh.theme) setThemeMode(fresh.theme)
       } catch (e) {
         toast(`重置失败：${e.message || e}`, 'danger')
       }
@@ -343,10 +344,10 @@ const platformLabel = computed(() => {
             <div class="kh-set-row">
               <div class="kh-set-main">
                 <div class="kh-set-title">主题</div>
-                <div class="kh-set-desc">亮色 / 暗色，会同步到所有页面与图表配色</div>
+                <div class="kh-set-desc">亮色 / 暗色 / 跟随系统，会同步到所有页面与图表配色</div>
               </div>
               <SegmentedControl
-                :model-value="theme"
+                :model-value="themeMode"
                 :options="themeOptions"
                 @update:model-value="setTheme"
               />

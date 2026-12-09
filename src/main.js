@@ -49,6 +49,9 @@ router.beforeEach(async (to) => {
   if (!bootReady) {
     await store.init()
     bootReady = true
+    if (store.rawPrefs.available) {
+      useTheme().syncThemeMode(store.rawPrefs.theme)
+    }
   }
   if (!store.onboarded.value && store.rawPrefs.available) return { name: 'onboarding' }
   return true

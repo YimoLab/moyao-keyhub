@@ -167,7 +167,7 @@ async function addProject(path) {
   // 选到了仓库子目录时，与同一仓库根的已有项目合并
   const root = item.info?.root
   if (root) {
-    const dup = projects.value.find((p) => p !== item && p.info?.root === root)
+    const dup = projects.value.find((p) => p.path !== item.path && p.info?.root === root)
     if (dup) {
       removeProject(item.path, true)
       selectProject(dup)

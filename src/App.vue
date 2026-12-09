@@ -19,6 +19,12 @@ import { useEnvStore } from './lib/store.js'
 const route = useRoute()
 const router = useRouter()
 const { theme, toggleTheme } = useTheme()
+
+/** 顶栏切换：主题模式随切换结果固定为亮色或暗色，并同步到后端偏好 */
+function onToggleTheme(event) {
+  const next = toggleTheme({ origin: event.currentTarget })
+  store.savePrefs({ theme: next }).catch(() => {})
+}
 const store = useEnvStore()
 const env = store.env
 const derived = store.derived
@@ -375,7 +381,7 @@ function onSearchKey(e) {
             type="button"
             :title="theme === 'dark' ? '切换到亮色主题' : '切换到暗色主题'"
             :aria-label="theme === 'dark' ? '切换到亮色主题' : '切换到暗色主题'"
-            @click="toggleTheme({ origin: $event.currentTarget })"
+            @click="onToggleTheme"
           >
             <Icon :name="theme === 'dark' ? 'sun' : 'moon'" :size="17" />
           </button>

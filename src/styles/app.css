@@ -1819,18 +1819,14 @@ body {
 /* ── Git 项目列表（主从布局） ──────────────────────────────── */
 
 .kh-git-projects {
-  display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: 20px;
-  align-items: start;
-}
-@media (max-width: 900px) {
-  .kh-git-projects {
-    grid-template-columns: 1fr;
-  }
+  align-items: flex-start;
 }
 .kh-git-projects__side {
-  min-width: 0;
+  flex: 0 1 260px;
+  min-width: 220px;
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
   background: var(--paper);
@@ -1941,7 +1937,8 @@ body {
   padding: 32px 16px;
 }
 .kh-git-projects__detail {
-  min-width: 0;
+  flex: 1 1 320px;
+  min-width: 260px;
   display: grid;
   gap: 16px;
   padding: 16px 18px;

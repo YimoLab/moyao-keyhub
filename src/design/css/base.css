@@ -622,7 +622,7 @@ th.is-num, td.is-num { text-align: right; font-variant-numeric: tabular-nums; }
    -------------------------------------------------------------------------- */
 
 .anx-empty {
-  display: grid; justify-items: center; gap: 12px;
+  display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 12px;
   padding: 64px 24px; text-align: center;
 }
 .anx-empty__icon {
