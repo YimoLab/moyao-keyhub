@@ -164,18 +164,22 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
-          RELEASE_JSON=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")
+          # 草稿状态的 Release 无法通过 releases/tags/{tag} 获取（404），
+          # 先列出 releases 找到 id，再按 id 取详情（列表接口对草稿可见）。
+          RELEASE_ID=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=50" --jq "[.[] | select(.tag_name == \"${TAG}\")][0].id // empty")
+          if [ -z "$RELEASE_ID" ]; then echo "::error::找不到 ${TAG} 对应的 Release"; exit 1; fi
+          RELEASE_JSON=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}")
           echo "assets:"; echo "$RELEASE_JSON" | jq -r '.assets[].name'
 
-          WIN_EXE=$(echo "$RELEASE_JSON" | jq -r '.assets[] | select(.name | endswith(".exe")) | .name' | head -1)
-          MAC_TGZ=$(echo "$RELEASE_JSON" | jq -r '.assets[] | select(.name | endswith(".app.tar.gz")) | .name' | head -1)
+          WIN_EXE=$(echo "$RELEASE_JSON" | jq -r '[.assets[] | select(.name | endswith(".exe"))][0].name // empty')
+          MAC_TGZ=$(echo "$RELEASE_JSON" | jq -r '[.assets[] | select(.name | endswith(".app.tar.gz"))][0].name // empty')
           if [ -z "$WIN_EXE" ]; then echo "::error::Release 中没有 Windows .exe 安装包"; exit 1; fi
           if [ -z "$MAC_TGZ" ]; then echo "::error::Release 中没有 macOS .app.tar.gz 更新包"; exit 1; fi
 
           fetch_sig() {
             local name="$1" out="$2" id
-            id=$(echo "$RELEASE_JSON" | jq -r --arg n "${name}.sig" '.assets[] | select(.name == $n) | .id' | head -1)
-            if [ -z "$id" ] || [ "$id" = "null" ]; then
+            id=$(echo "$RELEASE_JSON" | jq -r --arg n "${name}.sig" '[.assets[] | select(.name == $n)][0].id // empty')
+            if [ -z "$id" ]; then
               echo "::error::Release 中缺少 ${name}.sig"; exit 1
             fi
             curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
