@@ -270,6 +270,16 @@
       }
     }
 
+    var dmg = (rel.assets || []).filter(function (a) {
+      return /\.dmg$/i.test(a.name || '') && !/\.sig$/i.test(a.name || '')
+    })[0]
+
+    if (dmg && /^https:\/\//i.test(dmg.browser_download_url || '')) {
+      document.querySelectorAll('[data-kh-download-mac]').forEach(function (el) {
+        el.setAttribute('href', dmg.browser_download_url)
+      })
+    }
+
     if (typeof totalDownloads === 'number' && isFinite(totalDownloads)) {
       document.querySelectorAll('[data-kh-downloads]').forEach(function (el) {
         el.textContent = formatCount(totalDownloads)

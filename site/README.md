@@ -43,7 +43,8 @@ https://api.github.com/repos/YimoLab/moyao-keyhub/releases/latest
 成功后自动更新：
 
 - 所有 `[data-kh-version]` 的版本号（首屏、下载区、页脚）
-- 所有 `[data-kh-download]` 的安装包链接（首屏与下载按钮）
+- 所有 `[data-kh-download]` 的 Windows 安装包链接（首屏与下载按钮）
+- 所有 `[data-kh-download-mac]` 的 macOS 安装包链接（首屏与下载按钮，取 Release 中的 `.dmg` 资产）
 - 所有 `[data-kh-size]` 的安装包体积（首屏 meta 与下载区标题）
 - JSON-LD 的 `softwareVersion` 与 `downloadUrl`
 
@@ -52,7 +53,7 @@ https://api.github.com/repos/YimoLab/moyao-keyhub/releases/latest
 因此**发版后通常不需要改页面**。仍建议把 HTML 里的静态值保持为最新版本，作为兜底：
 
 - 首屏 meta、下载区 meta 与页脚的 `v0.2.10`
-- 两个 `data-kh-download` 的兜底链接
+- 两个 `data-kh-download` 与两个 `data-kh-download-mac` 的兜底链接
 - 两处 `data-kh-size` 的兜底体积
 - JSON-LD 的 `softwareVersion` / `downloadUrl`
 

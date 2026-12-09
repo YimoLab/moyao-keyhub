@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>墨钥 KeyHub · SSH 密钥管理，不必再碰命令行</title>
-  <meta name="description" content="墨钥 KeyHub 是一款本地优先的 Windows SSH 密钥管理桌面程序：可视化生成密钥、编辑 SSH Config、修复权限、测试连通性。私钥始终只留在 ~/.ssh，不保存副本、不上传数据。" />
+  <meta name="description" content="墨钥 KeyHub 是一款本地优先的 Windows / macOS SSH 密钥管理桌面程序：可视化生成密钥、编辑 SSH Config、修复权限、测试连通性。私钥始终只留在 ~/.ssh，不保存副本、不上传数据。" />
   <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#FAFAFA" />
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1A1A1A" />
@@ -17,7 +17,7 @@
   <meta property="og:locale" content="zh_CN" />
   <meta property="og:url" content="https://keyhub.casuainess.cn/" />
   <meta property="og:title" content="墨钥 KeyHub · SSH 密钥管理，不必再碰命令行" />
-  <meta property="og:description" content="把密钥生成、公钥部署、SSH Config 编辑、权限修复与连通诊断，收进一个 Windows 桌面窗口。私钥始终只留在 ~/.ssh。" />
+  <meta property="og:description" content="把密钥生成、公钥部署、SSH Config 编辑、权限修复与连通诊断，收进一个桌面窗口。私钥始终只留在 ~/.ssh。" />
   <meta property="og:image" content="https://keyhub.casuainess.cn/assets/shots/key-vault.webp" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://keyhub.casuainess.cn/assets/shots/key-vault.webp" />
@@ -39,11 +39,11 @@
     "alternateName": "KeyHub",
     "applicationCategory": "DeveloperApplication",
     "applicationSubCategory": "SSH key management",
-    "operatingSystem": "Windows 10, Windows 11",
+    "operatingSystem": "Windows 10, Windows 11, macOS 12+",
     "softwareVersion": "0.2.11",
     "inLanguage": "zh-CN",
     "url": "https://keyhub.casuainess.cn/",
-    "description": "本地优先的 Windows SSH 密钥管理桌面程序：可视化生成密钥、编辑 SSH Config、修复权限、测试连通性。",
+    "description": "本地优先的 Windows / macOS SSH 密钥管理桌面程序：可视化生成密钥、编辑 SSH Config、修复权限、测试连通性。",
     "downloadUrl": "https://github.com/YimoLab/moyao-keyhub/releases/download/v0.2.11/KeyHub_0.2.11_x64-setup.exe",
     "codeRepository": "https://github.com/YimoLab/moyao-keyhub",
     "author": { "@type": "Organization", "name": "YimoLab" },
@@ -120,7 +120,7 @@
       <div class="ks-wrap">
         <p class="ks-eyebrow">
           <span class="ks-eyebrow__dot" aria-hidden="true"></span>
-          Windows 10 / 11 · 本地优先 · 零命令行
+          Windows 10 / 11 · macOS 12+ · 本地优先
         </p>
 
         <h1 class="ks-hero__title">
@@ -137,6 +137,10 @@
           <a class="anx-btn anx-btn--primary anx-btn--lg" data-kh-download href="https://github.com/YimoLab/moyao-keyhub/releases/download/v0.2.11/KeyHub_0.2.11_x64-setup.exe">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-download" /></svg>
             下载 Windows 版
+          </a>
+          <a class="anx-btn anx-btn--ghost anx-btn--lg" data-kh-download-mac href="https://github.com/YimoLab/moyao-keyhub/releases/download/v0.2.11/KeyHub_0.2.11_x64.dmg">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-download" /></svg>
+            下载 macOS 版
           </a>
           <a class="anx-btn anx-btn--ghost anx-btn--lg" href="#features">
             看看它能做什么
@@ -505,12 +509,16 @@
             <div class="ks-dl__text">
               <p class="ks-kicker">06 / 下载</p>
               <h2>从 <span data-kh-size>2.4 MB</span> 开始。</h2>
-              <p>Windows 10 / 11 x64 安装包，按当前用户安装。安装包经 minisign 签名校验，自动更新默认关闭。</p>
+              <p>Windows 10 / 11 x64 与 macOS 12+（Intel 芯片）安装包。更新包经 minisign 签名校验，自动更新默认关闭。</p>
             </div>
             <div class="ks-dl__actions">
               <a class="ks-dl__btn ks-dl__btn--primary" data-kh-download href="https://github.com/YimoLab/moyao-keyhub/releases/download/v0.2.11/KeyHub_0.2.11_x64-setup.exe">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-download" /></svg>
-                下载安装包
+                下载 Windows 安装包
+              </a>
+              <a class="ks-dl__btn ks-dl__btn--ghost" data-kh-download-mac href="https://github.com/YimoLab/moyao-keyhub/releases/download/v0.2.11/KeyHub_0.2.11_x64.dmg">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-download" /></svg>
+                下载 macOS 安装包
               </a>
               <a class="ks-dl__btn ks-dl__btn--ghost" href="https://github.com/YimoLab/moyao-keyhub/releases" target="_blank" rel="noopener noreferrer">
                 所有版本
@@ -520,7 +528,8 @@
           </div>
 
           <div class="ks-dl__meta">
-            <span><span data-kh-version>v0.2.11</span> · Windows x64 · NSIS</span>
+            <span><span data-kh-version>v0.2.11</span> · Windows x64 · macOS Intel</span>
+            <span>macOS 12+ · Intel 芯片（Apple Silicon 可经 Rosetta 运行）</span>
             <span>需要系统 OpenSSH · <a href="https://github.com/YimoLab/moyao-keyhub" target="_blank" rel="noopener noreferrer">源码仓库</a></span>
             <span class="ks-dl__downloads" data-kh-downloads-wrap hidden>
               安装包累计下载 <strong data-kh-downloads>—</strong> 次
@@ -572,8 +581,8 @@
           <details class="ks-faq__item">
             <summary>支持 macOS 和 Linux 吗？<span class="ks-faq__sign" aria-hidden="true"></span></summary>
             <div class="ks-faq__body">
-              <p>代码与打包配置已覆盖三端，权限、agent 与子进程都有分平台实现。但当前只在 Windows + GNU 工具链下完成完整构建与安装验证，macOS / Linux 尚未实机回归。</p>
-              <p>所以官网目前只提供 Windows x64 安装包。</p>
+              <p>Windows 与 macOS 均提供安装包：Windows 10 / 11 x64，以及 macOS 12+ 的 Intel 版本（Apple Silicon 机型可通过 Rosetta 运行）。</p>
+              <p>Linux 版本的代码与打包配置已覆盖，但尚未提供官方安装包。</p>
             </div>
           </details>
 
