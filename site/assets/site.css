@@ -607,18 +607,15 @@ code, kbd, pre { font-family: var(--font-mono); }
 /* --------------------------------------------------------------------------
    功能网格
    -------------------------------------------------------------------------- */
+/* 七张卡片按 4 + 3 两行排布：上行每张占 3/12，下行每张占 4/12，
+   两行都填满 12 栏，避免奇数卡片在最后一列留下空缺。 */
 .ks-fgrid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 14px;
 }
-/* 卡片为奇数张时，让最后一张居中，避免最后一行只剩一个靠左 */
-@media (min-width: 1025px) {
-  .ks-fgrid > .ks-fcard:last-child:nth-child(3n + 1) { grid-column: 2; }
-}
-@media (min-width: 821px) and (max-width: 1024px) {
-  .ks-fgrid > .ks-fcard:last-child:nth-child(2n + 1) { grid-column: 2; }
-}
+.ks-fcard { grid-column: span 3; }
+.ks-fcard:nth-child(n + 5) { grid-column: span 4; }
 .ks-fcard {
   display: flex;
   flex-direction: column;
@@ -1199,6 +1196,32 @@ code, kbd, pre { font-family: var(--font-mono); }
   .ks-nav__links a { padding-inline: 9px; }
   .ks-compare { grid-template-columns: 1fr; }
   .ks-fgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ks-fcard,
+  .ks-fcard:nth-child(n + 5) { grid-column: span 1; }
+  /* 奇数张时最后一张独占一行，改为图标在左、文字在右的横向布局 */
+  .ks-fcard:last-child:nth-child(odd) {
+    grid-column: span 2;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 18px;
+    row-gap: 6px;
+    align-content: start;
+  }
+  .ks-fcard:last-child:nth-child(odd) .ks-fcard__icon {
+    grid-column: 1;
+    grid-row: 1 / span 3;
+    margin: 0;
+    align-self: start;
+  }
+  .ks-fcard:last-child:nth-child(odd) h3,
+  .ks-fcard:last-child:nth-child(odd) p,
+  .ks-fcard:last-child:nth-child(odd) .ks-fcard__tag {
+    grid-column: 2;
+  }
+  .ks-fcard:last-child:nth-child(odd) .ks-fcard__tag {
+    margin-top: 0;
+    padding-top: 4px;
+  }
   .ks-row { grid-template-columns: 1fr; gap: 28px; }
   .ks-row--rev .ks-row__media { order: 0; }
   .ks-row__text { max-width: 640px; }
@@ -1243,6 +1266,9 @@ code, kbd, pre { font-family: var(--font-mono); }
   .ks-trust__item:nth-child(even) { padding-left: 0; border-left: 0; }
   .ks-trust__item:first-child { border-top: 0; }
   .ks-fgrid { grid-template-columns: 1fr; }
+  .ks-fcard,
+  .ks-fcard:nth-child(n + 5) { grid-column: auto; }
+  .ks-fcard:last-child:nth-child(odd) { grid-column: auto; display: flex; }
   .ks-secure__grid { grid-template-columns: 1fr; gap: 0; }
   .ks-flow { grid-template-columns: 1fr; row-gap: 0; }
   .ks-flow__item { padding: 18px 0 18px 20px; border-left: 1px solid var(--border); }

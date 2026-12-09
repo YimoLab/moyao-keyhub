@@ -17,6 +17,7 @@
   <img alt="Vue 3" src="https://img.shields.io/badge/Vue-3-42B883?logo=vue.js&logoColor=white">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-1.77+-000000?logo=rust&logoColor=white">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?logo=windows&logoColor=white">
+  <img alt="macOS" src="https://img.shields.io/badge/macOS-12%2B%20Intel-000000?logo=apple&logoColor=white">
 </p>
 
 <p align="center">
@@ -136,11 +137,13 @@ npm run dev       # 仅前端浏览器预览（无后端能力）
 # Windows：只出 NSIS（无需预装打包器）
 npm run app:build -- --bundles nsis
 
-# macOS / Linux：自动产出当前平台可用的包
-npm run app:build
+# macOS（Intel 芯片）：产出 .app 与 .dmg
+npm run app:build -- --bundles app,dmg
 ```
 
 产物在 `src-tauri/target/release/bundle/`。实测 release 可执行文件 **4.31 MB**、NSIS 安装包 **1.65 MB**。
+
+> macOS 安装包需在 x86_64 环境构建，不要追加 `--target x86_64-apple-darwin`：产物会落到 `target/<triple>/release/bundle`，打包器只扫描 `target/release/bundle`。
 
 <details>
 <summary><b>Windows 构建注意事项</b></summary>
@@ -262,7 +265,7 @@ node scripts/interact_check.mjs http://localhost:5199/#/key-vault
 | 后端 | Rust（edition 2021） |
 | 加密 | `aes-gcm`（AES-256-GCM）+ `argon2`（Argon2id） |
 | 更新 | Tauri updater（GitHub Releases + minisign 签名校验） |
-| 打包 | NSIS（Windows，当前 Release 目标；MSI/macOS/Linux 待后续） |
+| 打包 | NSIS（Windows）+ DMG（macOS Intel） |
 
 选择 Tauri 而非 Electron：安装包小一个数量级、内存占用低，Rust 侧可以精确控制子进程与文件操作边界，这正是本项目安全模型的前提。
 
@@ -357,13 +360,13 @@ python -m http.server 8137 --directory site
 | ssh-agent | Windows 服务 | Keychain 集成 | 独立进程 + `SSH_AUTH_SOCK` |
 | agent 自启 | `Set-Service` | `launchd` | `systemd --user` |
 | 子进程 | `CREATE_NO_WINDOW` 避免黑框 | 无 | 无 |
-| 打包 | NSIS + MSI | DMG | deb + AppImage |
+| 打包 | NSIS | DMG | 未发布 |
 
-当前仅在 **Windows + GNU 工具链**下完成完整构建与安装验证；macOS / Linux 尚未实机回归。
+Windows 与 macOS（Intel）均已通过 GitHub Actions 构建并随 Release 发布；macOS 版未做 Apple 开发者签名与公证，首次打开可能需要在系统设置中放行。Linux 尚未构建。
 
 ## 发布与自动更新
 
-更新链路：GitHub Release 托管 NSIS 安装包、`.sig` 与 `latest.json`，客户端用 Tauri updater 读取并校验签名。
+更新链路：GitHub Release 托管 Windows NSIS 与 macOS DMG 安装包、各自的 `.sig` 以及 `latest.json`，客户端用 Tauri updater 读取并校验签名。
 
 ### 发版步骤
 
@@ -377,14 +380,14 @@ python -m http.server 8137 --directory site
 5. 打 tag 并推送：
 
    ```bash
-   git tag v0.2.6
-   git push origin v0.2.6
+   git tag "v$VERSION"
+   git push origin "v$VERSION"
    ```
 
-6. 等待 GitHub Actions 的 `Release` 工作流完成（Windows NSIS）。
-7. 打开 Releases，核对草稿中的三件套：
-   - `KeyHub_<version>_x64-setup.exe`
-   - `...setup.exe.sig`
+6. 等待 GitHub Actions 的 `Release` 工作流完成（Windows NSIS → macOS DMG → latest.json）。
+7. 打开 Releases，核对草稿中的产物：
+   - `KeyHub_<version>_x64-setup.exe` 与 `...setup.exe.sig`
+   - `KeyHub_<version>_x64.dmg` 与 `...dmg.sig`
    - `latest.json`
 8. 手动 **Publish release**。只有发布后，客户端才能读到 `latest.json`。
 
@@ -392,13 +395,13 @@ python -m http.server 8137 --directory site
 
 `.github/workflows/release.yml`
 
-1. `npm ci` + Rust stable（Windows MSVC）。
+1. `npm ci` + Rust stable。
 2. **校验签名密钥**：Secret 缺失或格式错误会在构建前直接失败。
 3. **清理同 tag 旧草稿**：避免重跑时报 `ReleaseAsset already_exists`。
 4. **读取发行说明**：写入 Release 正文与 `latest.json` 的 `notes`。
-5. `tauri-action` 构建 NSIS、上传安装包与 `.sig`（`includeUpdaterJson: false`）。
-6. **自行生成 `latest.json`**：签名取自 `*.exe.sig`，下载地址构造为正式 tag URL，用 `gh release upload --clobber` 上传。
-7. 创建**草稿 Release**，等待人工发布。
+5. Windows job（`windows-latest`）：`tauri-action` 构建 NSIS，上传安装包与 `.sig`，创建草稿 Release。
+6. macOS job（`macos-15-intel`）：`needs: windows`，复用同一草稿 Release，补传 `.app.tar.gz`、`.dmg` 与签名。
+7. manifest job：汇总两平台签名生成 `latest.json`（windows-x86_64 + darwin-x86_64）并上传。
 
 > 不要用草稿 Release 的 `browser_download_url` 作为更新地址：草稿阶段它是 `untagged-...` 临时链接，发布后返回 404。
 
@@ -435,7 +438,7 @@ curl -L https://github.com/YimoLab/moyao-keyhub/releases/latest/download/latest.
 #    不能是 untagged-...
 
 # 3. 安装包可下载（HTTP 200）
-curl -IL https://github.com/YimoLab/moyao-keyhub/releases/download/v0.2.6/KeyHub_0.2.6_x64-setup.exe
+curl -IL https://github.com/YimoLab/moyao-keyhub/releases/download/v0.2.16/KeyHub_0.2.16_x64-setup.exe
 
 # 4. latest.json 中的 signature 与 Release 里的 .sig 内容完全一致
 ```
