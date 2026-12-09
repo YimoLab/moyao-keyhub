@@ -141,8 +141,10 @@ jobs:
           # runner 本身即 Intel（x86_64），宿主构建就是 Intel 产物，不能加 --target：
           # 加了会把产物挪到 target/<triple>/release/bundle，tauri-action 找不到而报
           # "No artifacts were found."。
-          # --bundles dmg 用于覆盖 tauri.conf.json 里的 Windows nsis 目标。
-          args: --bundles dmg
+          # --bundles app,dmg 覆盖 tauri.conf.json 里的 Windows nsis 目标；
+          # 必须包含 app：tauri-bundler 只在打包 MacOsBundle 时生成
+          # .app.tar.gz / .sig 自动更新产物，仅 dmg 时不会生成。
+          args: --bundles app,dmg
 
   # ── latest.json：汇总所有平台 ──
   # 等两个平台都上传完再生成，客户端才能一次拿到完整清单。
