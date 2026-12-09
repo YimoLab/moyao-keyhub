@@ -138,8 +138,11 @@ jobs:
           includeUpdaterJson: false
           releaseDraft: true
           prerelease: false
-          # 显式指定 Intel 目标；产物含 KeyHub_*_x64.dmg 与自动更新用 KeyHub.app.tar.gz(.sig)
-          args: --target x86_64-apple-darwin
+          # runner 本身即 Intel（x86_64），宿主构建就是 Intel 产物，不能加 --target：
+          # 加了会把产物挪到 target/<triple>/release/bundle，tauri-action 找不到而报
+          # "No artifacts were found."。
+          # --bundles dmg 用于覆盖 tauri.conf.json 里的 Windows nsis 目标。
+          args: --bundles dmg
 
   # ── latest.json：汇总所有平台 ──
   # 等两个平台都上传完再生成，客户端才能一次拿到完整清单。
