@@ -69,11 +69,15 @@ use prefs::Prefs;
 fn restart_app(app: tauri::AppHandle) {
     #[cfg(target_os = "macos")]
     {
-        use tauri::Manager;
-        if let Ok(bundle) = app.path().app_bundle_path() {
+        let _ = &app;
+        // .../KeyHub.app/Contents/MacOS/KeyHub -> .../KeyHub.app
+        let bundle = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent()?.parent()?.parent().map(|p| p.to_path_buf()));
+        if let Some(bundle) = bundle.filter(|p| p.extension().is_some_and(|e| e == "app")) {
             let _ = std::process::Command::new("/usr/bin/open")
                 .arg("-n")
-                .arg(bundle)
+                .arg(&bundle)
                 .spawn();
         }
         // 直接结束当前进程，确保旧窗口不会残留
