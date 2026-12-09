@@ -233,6 +233,15 @@ onMounted(runDetect)
               一键启用系统 OpenSSH
             </button>
           </div>
+          <!-- Git 可用时提供身份配置入口：写操作在设置页完成 -->
+          <div v-if="!detecting && c.key === 'git' && c.ok" class="kh-actions">
+            <button
+              class="anx-btn anx-btn--sm"
+              @click="router.push({ name: 'settings', hash: '#git-identity' })"
+            >
+              设置 Git 身份
+            </button>
+          </div>
           <div v-if="!detecting && c.ok === false && c.key === 'dir'" class="kh-actions">
             <button class="anx-btn anx-btn--sm" @click="router.push({ name: 'security' })">
               去安全中心修复权限

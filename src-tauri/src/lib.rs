@@ -585,6 +585,28 @@ fn git_recommend_ssh_command(identity: String) -> String {
     git::recommend_ssh_command(&identity)
 }
 
+/// 读取某个项目目录的 Git 身份（项目级 + 生效值）
+#[tauri::command]
+fn git_read_project(path: String) -> KhResult<git::ProjectGitInfo> {
+    git::read_project(&path)
+}
+
+/// 设置项目级 Git 用户（写入该仓库 .git/config）
+#[tauri::command]
+fn git_write_project_user(
+    path: String,
+    name: String,
+    email: String,
+) -> KhResult<git::ProjectGitInfo> {
+    git::set_project_user(&path, &name, &email)
+}
+
+/// 清除项目级 Git 用户（回退到全局身份）
+#[tauri::command]
+fn git_clear_project_user(path: String) -> KhResult<git::ProjectGitInfo> {
+    git::clear_project_user(&path)
+}
+
 /* ═══════════════════════════════════════════════════════════════
  * 8. 加密备份（PRD 3.1.4 备份）
  * ═══════════════════════════════════════════════════════════════ */
@@ -900,6 +922,9 @@ pub fn run() {
             git_clear_managed,
             git_available,
             git_recommend_ssh_command,
+            git_read_project,
+            git_write_project_user,
+            git_clear_project_user,
             // 备份
             preview_backup,
             create_backup,

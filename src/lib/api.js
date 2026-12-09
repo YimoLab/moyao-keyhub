@@ -337,6 +337,21 @@ export function gitRecommendSshCommand(identity) {
   return call('git_recommend_ssh_command', { identity })
 }
 
+/** 读取某个项目目录的 Git 身份：{ path, isRepo, root, localName, localEmail, effectiveName, effectiveEmail } */
+export function gitReadProject(path) {
+  return call('git_read_project', { path })
+}
+
+/** 设置项目级身份（写入该仓库 .git/config） */
+export function gitWriteProjectUser(path, name, email) {
+  return call('git_write_project_user', { path, name, email })
+}
+
+/** 清除项目级身份，回退到全局 */
+export function gitClearProjectUser(path) {
+  return call('git_clear_project_user', { path })
+}
+
 /* ═══════════════════════════════════════════════════════════════
  * 8. 加密备份
  * ═══════════════════════════════════════════════════════════════ */

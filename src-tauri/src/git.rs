@@ -286,6 +286,113 @@ pub fn clear_managed() -> KhResult<GitConfig> {
     read_git_config()
 }
 
+/// 单个项目（目录）的 Git 身份信息
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectGitInfo {
+    /// 用户选择的目录（~ 美化后）
+    pub path: String,
+    /// 目录是否位于 Git 仓库内
+    pub is_repo: bool,
+    /// 仓库根目录（若有）
+    pub root: Option<String>,
+    /// 项目级显式配置（未设置为 None）
+    pub local_name: Option<String>,
+    pub local_email: Option<String>,
+    /// 该目录下实际生效的值（local 优先，其次 global / include）
+    pub effective_name: Option<String>,
+    pub effective_email: Option<String>,
+}
+
+/// 读取某个项目目录的 Git 身份
+pub fn read_project(path: &str) -> KhResult<ProjectGitInfo> {
+    let git = require_git()?;
+    let dir = resolve_dir(path)?;
+    let root = repo_root(&git, &dir)?;
+    let is_repo = root.is_some();
+    let (local_name, local_email, effective_name, effective_email) = if is_repo {
+        (
+            get_local(&git, &dir, "user.name"),
+            get_local(&git, &dir, "user.email"),
+            get_effective(&git, &dir, "user.name"),
+            get_effective(&git, &dir, "user.email"),
+        )
+    } else {
+        (None, None, None, None)
+    };
+    Ok(ProjectGitInfo {
+        path: paths::pretty(&dir),
+        is_repo,
+        root,
+        local_name,
+        local_email,
+        effective_name,
+        effective_email,
+    })
+}
+
+/// 写入某个项目的项目级身份（git config --local）
+pub fn set_project_user(path: &str, name: &str, email: &str) -> KhResult<ProjectGitInfo> {
+    let git = require_git()?;
+    let dir = resolve_dir(path)?;
+    if repo_root(&git, &dir)?.is_none() {
+        return Err(KhError::InvalidInput(
+            "所选目录不是 Git 仓库（未找到 .git）".into(),
+        ));
+    }
+    let n = name.trim();
+    let e = email.trim();
+    if n.is_empty() && e.is_empty() {
+        return Err(KhError::InvalidInput(
+            "user.name 与 user.email 至少填写一项".into(),
+        ));
+    }
+    if !e.is_empty() && !is_email_like(e) {
+        return Err(KhError::InvalidInput(
+            "邮箱格式不正确，请检查是否包含 @".into(),
+        ));
+    }
+    if !n.is_empty() {
+        set_local(&git, &dir, "user.name", n)?;
+    }
+    if !e.is_empty() {
+        set_local(&git, &dir, "user.email", e)?;
+    }
+    let shown = paths::pretty(&dir);
+    crate::audit::log(
+        crate::audit::CAT_CONFIG,
+        "git.project.user",
+        &format!("设置项目 {} 的 Git 用户为 {} <{}>", shown, n, e),
+        "ok",
+        &shown,
+        "",
+    );
+    read_project(path)
+}
+
+/// 清除某个项目的项目级身份（回退到全局）
+pub fn clear_project_user(path: &str) -> KhResult<ProjectGitInfo> {
+    let git = require_git()?;
+    let dir = resolve_dir(path)?;
+    if repo_root(&git, &dir)?.is_none() {
+        return Err(KhError::InvalidInput(
+            "所选目录不是 Git 仓库（未找到 .git）".into(),
+        ));
+    }
+    let _ = run_git_in(&git, &dir, &["config", "--local", "--unset", "user.name"]);
+    let _ = run_git_in(&git, &dir, &["config", "--local", "--unset", "user.email"]);
+    let shown = paths::pretty(&dir);
+    crate::audit::log(
+        crate::audit::CAT_CONFIG,
+        "git.project.user.clear",
+        &format!("清除项目 {} 的项目级 Git 用户", shown),
+        "warn",
+        &shown,
+        "",
+    );
+    read_project(path)
+}
+
 /// 校验 git 可用性
 pub fn git_available() -> bool {
     env::find_git().is_some()
@@ -423,4 +530,74 @@ fn is_email_like(s: &str) -> bool {
         Some(i) => i > 0 && i + 1 < s.len() && !s.contains(' '),
         None => false,
     }
+}
+
+/* ═══════════════ 项目级身份内部工具 ═══════════════ */
+
+/// 校验并解析用户选择的项目目录
+fn resolve_dir(path: &str) -> KhResult<std::path::PathBuf> {
+    let p = paths::expand(path)?;
+    if !p.is_dir() {
+        return Err(KhError::NotFound(format!(
+            "目录不存在：{}",
+            paths::pretty(&p)
+        )));
+    }
+    Ok(p)
+}
+
+/// 在指定目录下执行 git 命令（`git -C <dir> ...`）
+fn run_git_in(
+    git: &std::path::Path,
+    dir: &std::path::Path,
+    args: &[&str],
+) -> KhResult<(i32, String, String)> {
+    let dir_s = dir.to_string_lossy().to_string();
+    let mut all: Vec<&str> = vec!["-C", &dir_s];
+    all.extend_from_slice(args);
+    run_git(git, &all)
+}
+
+/// 目录所在的仓库根；不在仓库内返回 None
+fn repo_root(git: &std::path::Path, dir: &std::path::Path) -> KhResult<Option<String>> {
+    let (code, stdout, _) = run_git_in(git, dir, &["rev-parse", "--show-toplevel"])?;
+    if code != 0 || stdout.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(paths::pretty(std::path::Path::new(&stdout))))
+}
+
+/// 读取项目级（--local）配置值
+fn get_local(git: &std::path::Path, dir: &std::path::Path, key: &str) -> Option<String> {
+    let (code, stdout, _) = run_git_in(git, dir, &["config", "--local", "--get", key]).ok()?;
+    if code != 0 || stdout.is_empty() {
+        return None;
+    }
+    Some(stdout)
+}
+
+/// 读取该目录下实际生效的配置值（local 优先，其次 global）
+fn get_effective(git: &std::path::Path, dir: &std::path::Path, key: &str) -> Option<String> {
+    let (code, stdout, _) = run_git_in(git, dir, &["config", "--get", key]).ok()?;
+    if code != 0 || stdout.is_empty() {
+        return None;
+    }
+    Some(stdout)
+}
+
+/// 写入项目级（--local）配置值
+fn set_local(
+    git: &std::path::Path,
+    dir: &std::path::Path,
+    key: &str,
+    value: &str,
+) -> KhResult<()> {
+    let (code, _o, err) = run_git_in(git, dir, &["config", "--local", key, value])?;
+    if code != 0 {
+        return Err(KhError::CommandFailed(format!(
+            "写入项目 Git 配置失败：{}",
+            if err.is_empty() { "未知错误" } else { &err }
+        )));
+    }
+    Ok(())
 }
