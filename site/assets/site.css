@@ -612,6 +612,13 @@ code, kbd, pre { font-family: var(--font-mono); }
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
 }
+/* 卡片为奇数张时，让最后一张居中，避免最后一行只剩一个靠左 */
+@media (min-width: 1025px) {
+  .ks-fgrid > .ks-fcard:last-child:nth-child(3n + 1) { grid-column: 2; }
+}
+@media (min-width: 821px) and (max-width: 1024px) {
+  .ks-fgrid > .ks-fcard:last-child:nth-child(2n + 1) { grid-column: 2; }
+}
 .ks-fcard {
   display: flex;
   flex-direction: column;
