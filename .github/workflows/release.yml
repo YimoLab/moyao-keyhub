@@ -7,7 +7,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  release:
+  # ── Windows x64（Intel / AMD）──
+  windows:
     name: 构建并发布 Windows 安装包
     runs-on: windows-latest
     permissions:
@@ -74,7 +75,7 @@ jobs:
             BODY="$(cat "$FILE")"
           else
             echo "未找到 $FILE，使用默认说明"
-            BODY="Windows 安装包与自动更新文件（latest.json / .sig）已生成。"
+            BODY="Windows / macOS 安装包与自动更新文件已生成。"
           fi
           {
             echo 'body<<RELEASE_NOTES_EOF'
@@ -82,7 +83,7 @@ jobs:
             echo 'RELEASE_NOTES_EOF'
           } >> "$GITHUB_OUTPUT"
 
-      - name: 构建、签名并创建 Release
+      - name: 构建、签名并创建 Release（Windows）
         id: release
         uses: tauri-apps/tauri-action@v0
         env:
@@ -99,53 +100,106 @@ jobs:
           releaseDraft: true
           prerelease: false
 
-      - name: 生成并上传 latest.json
-        if: startsWith(github.ref, 'refs/tags/v')
+  # ── macOS Intel（x86_64）──
+  # GitHub 托管的 Intel Mac 镜像（支持至 2027-08）。
+  # needs 串行：等 Windows job 建好同 tag 草稿后，tauri-action 复用该 Release
+  # 只补传 macOS 产物，避免两个 job 并发创建 Release 产生竞态。
+  macos-intel:
+    name: 构建并发布 macOS Intel 安装包
+    needs: windows
+    runs-on: macos-15-intel
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 构建、签名并上传到同一 Release（macOS Intel）
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          includeUpdaterJson: false
+          releaseDraft: true
+          prerelease: false
+          # 显式指定 Intel 目标；产物含 KeyHub_*_x64.dmg 与自动更新用 KeyHub.app.tar.gz(.sig)
+          args: --target x86_64-apple-darwin
+
+  # ── latest.json：汇总所有平台 ──
+  # 等两个平台都上传完再生成，客户端才能一次拿到完整清单。
+  # 以后新增平台（如 macOS arm64 / Windows arm64），在这里补一段 fetch_sig 与 platforms 条目即可。
+  manifest:
+    name: 生成并上传 latest.json
+    needs: [windows, macos-intel]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 汇总各平台更新包签名，生成 latest.json
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_ID: ${{ steps.release.outputs.releaseId }}
-          NOTES: ${{ steps.notes.outputs.body }}
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
-          export TAG
-          if [ -z "${RELEASE_ID}" ]; then echo "::error::tauri-action 没有返回 releaseId"; exit 1; fi
-          SIG_FILE=$(ls src-tauri/target/release/bundle/nsis/*.exe.sig | head -1)
-          export SIG_FILE
-          echo "signature: $SIG_FILE"
-          if ! ASSETS=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.assets[].name'); then
-            echo "::error::无法读取 Release assets"; exit 1
-          fi
-          echo "assets:"; echo "$ASSETS"
-          EXE_ASSET=$(echo "$ASSETS" | grep -E '\.exe$' | head -1)
-          if [ -z "$EXE_ASSET" ]; then echo "::error::Release 中没有 .exe 安装包"; exit 1; fi
-          echo "installer: $EXE_ASSET"
-          export ASSET_NAME="$EXE_ASSET"
-          if ! node -e '
-            const fs = require("fs");
-            const content = {
-              version: process.env.TAG.replace(/^v/, ""),
-              notes: process.env.NOTES || ("墨钥 KeyHub " + process.env.TAG),
-              pub_date: new Date().toISOString(),
-              platforms: {
-                "windows-x86_64": {
-                  signature: fs.readFileSync(process.env.SIG_FILE, "utf8").trim(),
-                  url:
-                    "https://github.com/" +
-                    process.env.GITHUB_REPOSITORY +
-                    "/releases/download/" +
-                    process.env.TAG +
-                    "/" +
-                    encodeURIComponent(process.env.ASSET_NAME)
-                }
-              }
-            };
-            fs.writeFileSync("latest.json", JSON.stringify(content, null, 2));
-          ' 2> gen.err; then
-            echo "::error::生成 latest.json 失败：$(tail -n 5 gen.err | awk '{printf "%s ", $0}')"; exit 1
-          fi
-          if ! gh release upload "$TAG" latest.json --clobber 2> up.err; then
-            echo "::error::上传 latest.json 失败：$(tail -n 5 up.err | awk '{printf "%s ", $0}')"; exit 1
-          fi
-          echo "latest.json 已上传"
+          RELEASE_JSON=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")
+          echo "assets:"; echo "$RELEASE_JSON" | jq -r '.assets[].name'
+
+          WIN_EXE=$(echo "$RELEASE_JSON" | jq -r '.assets[] | select(.name | endswith(".exe")) | .name' | head -1)
+          MAC_TGZ=$(echo "$RELEASE_JSON" | jq -r '.assets[] | select(.name | endswith(".app.tar.gz")) | .name' | head -1)
+          if [ -z "$WIN_EXE" ]; then echo "::error::Release 中没有 Windows .exe 安装包"; exit 1; fi
+          if [ -z "$MAC_TGZ" ]; then echo "::error::Release 中没有 macOS .app.tar.gz 更新包"; exit 1; fi
+
+          fetch_sig() {
+            local name="$1" out="$2" id
+            id=$(echo "$RELEASE_JSON" | jq -r --arg n "${name}.sig" '.assets[] | select(.name == $n) | .id' | head -1)
+            if [ -z "$id" ] || [ "$id" = "null" ]; then
+              echo "::error::Release 中缺少 ${name}.sig"; exit 1
+            fi
+            curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/assets/${id}" -o "$out" \
+              || { echo "::error::下载 ${name}.sig 失败"; exit 1; }
+          }
+          fetch_sig "$WIN_EXE" win.sig
+          fetch_sig "$MAC_TGZ" mac.sig
+
+          enc() { jq -rn --arg v "$1" '$v|@uri'; }
+          WIN_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/$(enc "$WIN_EXE")"
+          MAC_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/$(enc "$MAC_TGZ")"
+
+          FILE="release-notes/${TAG}.md"
+          if [ -f "$FILE" ]; then NOTES="$(cat "$FILE")"; else NOTES="墨钥 KeyHub ${TAG}"; fi
+
+          jq -n \
+            --arg version "${TAG#v}" \
+            --arg notes "$NOTES" \
+            --arg pub_date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg win_sig "$(cat win.sig)" \
+            --arg win_url "$WIN_URL" \
+            --arg mac_sig "$(cat mac.sig)" \
+            --arg mac_url "$MAC_URL" \
+            '{version:$version,notes:$notes,pub_date:$pub_date,platforms:{"windows-x86_64":{signature:$win_sig,url:$win_url},"darwin-x86_64":{signature:$mac_sig,url:$mac_url}}}' > latest.json
+
+          gh release upload "$TAG" latest.json --clobber \
+            || { echo "::error::上传 latest.json 失败"; exit 1; }
+          echo "latest.json 已上传："
+          cat latest.json

@@ -1,6 +1,7 @@
 name: Build macOS Intel
 
-# 在 GitHub 托管的 Intel Mac（x86_64）机器上构建 macOS DMG 安装包。
+# 正式发版已并入 release.yml：打 tag 时自动同时产出 Windows 与 macOS Intel 安装包。
+# 本工作流仅用于临时手动出包：在 GitHub 托管的 Intel Mac（x86_64）机器上构建 macOS DMG。
 # 触发方式：
 #   1. 推送到 ci/macos-intel-build 分支时自动构建（无需额外授权，用于临时出包）
 #   2. 合并到默认分支后，可在 Actions 页面手动 Run workflow
