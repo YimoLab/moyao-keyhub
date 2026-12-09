@@ -82,7 +82,7 @@ pub fn read_git_config() -> KhResult<GitConfig> {
         });
     };
 
-    let version = env::detect_git().version;
+    let version = version_of(&git);
     let user = GitUser {
         name: get(&git, "user.name").unwrap_or_default(),
         email: get(&git, "user.email").unwrap_or_default(),
@@ -311,12 +311,11 @@ pub fn read_project(path: &str) -> KhResult<ProjectGitInfo> {
     let root = repo_root(&git, &dir)?;
     let is_repo = root.is_some();
     let (local_name, local_email, effective_name, effective_email) = if is_repo {
-        (
-            get_local(&git, &dir, "user.name"),
-            get_local(&git, &dir, "user.email"),
-            get_effective(&git, &dir, "user.name"),
-            get_effective(&git, &dir, "user.email"),
-        )
+        // 一次 --list 同时取出 name 与 email：每个仓库由 4 次单值读取
+        // 降为 2 次（项目级与合并后的生效值各一次）。
+        let (ln, le) = user_from_list(&git, &dir, true);
+        let (en, ee) = user_from_list(&git, &dir, false);
+        (ln, le, en, ee)
     } else {
         (None, None, None, None)
     };
@@ -432,6 +431,15 @@ fn run_git(git: &std::path::Path, args: &[&str]) -> KhResult<(i32, String, Strin
         String::from_utf8_lossy(&out.stdout).trim().to_string(),
         String::from_utf8_lossy(&out.stderr).trim().to_string(),
     ))
+}
+
+/// 读取 git 版本号（`git --version`）
+fn version_of(git: &std::path::Path) -> Option<String> {
+    let (code, stdout, _) = run_git(git, &["--version"]).ok()?;
+    if code != 0 || stdout.is_empty() {
+        return None;
+    }
+    Some(stdout.trim_start_matches("git version ").trim().to_string())
 }
 
 fn get(git: &std::path::Path, key: &str) -> Option<String> {
@@ -567,22 +575,33 @@ fn repo_root(git: &std::path::Path, dir: &std::path::Path) -> KhResult<Option<St
     Ok(Some(paths::pretty(std::path::Path::new(&stdout))))
 }
 
-/// 读取项目级（--local）配置值
-fn get_local(git: &std::path::Path, dir: &std::path::Path, key: &str) -> Option<String> {
-    let (code, stdout, _) = run_git_in(git, dir, &["config", "--local", "--get", key]).ok()?;
-    if code != 0 || stdout.is_empty() {
-        return None;
+/// 从 `git config --list` 一次取出 user.name / user.email。
+/// `local = true` 时只读项目级配置，否则读取该目录下合并后的生效值。
+fn user_from_list(
+    git: &std::path::Path,
+    dir: &std::path::Path,
+    local: bool,
+) -> (Option<String>, Option<String>) {
+    let args: &[&str] = if local {
+        &["config", "--local", "--list"]
+    } else {
+        &["config", "--list"]
+    };
+    let Ok((0, stdout, _)) = run_git_in(git, dir, args) else {
+        return (None, None);
+    };
+    let mut name = None;
+    let mut email = None;
+    for line in stdout.lines() {
+        if let Some((key, value)) = line.split_once('=') {
+            match key {
+                "user.name" => name = Some(value.to_string()),
+                "user.email" => email = Some(value.to_string()),
+                _ => {}
+            }
+        }
     }
-    Some(stdout)
-}
-
-/// 读取该目录下实际生效的配置值（local 优先，其次 global）
-fn get_effective(git: &std::path::Path, dir: &std::path::Path, key: &str) -> Option<String> {
-    let (code, stdout, _) = run_git_in(git, dir, &["config", "--get", key]).ok()?;
-    if code != 0 || stdout.is_empty() {
-        return None;
-    }
-    Some(stdout)
+    (name, email)
 }
 
 /// 写入项目级（--local）配置值

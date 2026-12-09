@@ -99,6 +99,37 @@ defineProps({
     </div>
   </div>
 
+  <!-- Git 配置：全局身份 + 项目列表 + 侧栏 -->
+  <div v-else-if="variant === 'git'" class="kh-sk-settings" role="status" aria-label="正在加载 Git 配置">
+    <div class="kh-sk-settings__col">
+      <div class="anx-panel kh-sk-panelbox">
+        <div class="anx-panel__head"><span class="anx-sk kh-sk-title" /></div>
+        <div class="kh-sk-rows">
+          <span v-for="j in 3" :key="j" class="anx-sk kh-sk-field" />
+        </div>
+      </div>
+      <div class="anx-panel kh-sk-panelbox">
+        <div class="anx-panel__head"><span class="anx-sk kh-sk-title" /></div>
+        <div class="kh-sk-split">
+          <div class="kh-sk-rows">
+            <span v-for="j in 3" :key="j" class="anx-sk kh-sk-row" />
+          </div>
+          <div class="kh-sk-rows">
+            <span v-for="j in 3" :key="j" class="anx-sk kh-sk-row" />
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="kh-sk-settings__col">
+      <div v-for="i in 2" :key="i" class="anx-panel kh-sk-panelbox">
+        <div class="anx-panel__head"><span class="anx-sk kh-sk-title" /></div>
+        <div class="kh-sk-rows">
+          <span v-for="j in 3" :key="j" class="anx-sk kh-sk-row" />
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 环境自检：四张检测卡 -->
   <div v-else-if="variant === 'env'" class="kh-sk-stack" role="status" aria-label="正在检测环境">
     <div class="kh-env-grid">

@@ -122,7 +122,7 @@ const bootVariant = computed(() => {
     {
       '/key-vault': 'vault',
       '/config': 'config',
-      '/git': 'settings',
+      '/git': 'git',
       '/security': 'security',
       '/diagnostics': 'diagnostics',
       '/env-check': 'env',

@@ -10,6 +10,7 @@
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import PageHead from '../design/vue/ui/PageHead.vue'
+import PageSkeleton from '../components/PageSkeleton.vue'
 import FieldInput from '../design/vue/ui/FieldInput.vue'
 import AlertBox from '../design/vue/ui/AlertBox.vue'
 import EmptyState from '../design/vue/ui/EmptyState.vue'
@@ -38,6 +39,8 @@ const projects = ref([])
 const selectedPath = ref('')
 const projectDraft = reactive({ name: '', email: '' })
 const projectBusy = ref(false)
+/** 首次进入页面：全局身份与项目状态读取完成前显示骨架屏 */
+const initialLoading = ref(true)
 
 const selectedProject = computed(
   () => projects.value.find((p) => p.path === selectedPath.value) || null,
@@ -280,9 +283,9 @@ async function loadProjects() {
   syncDraft()
 }
 
-onMounted(() => {
-  loadGitIdentity()
-  loadProjects()
+onMounted(async () => {
+  await Promise.all([loadGitIdentity(), loadProjects()])
+  initialLoading.value = false
 })
 </script>
 
@@ -293,7 +296,9 @@ onMounted(() => {
       desc="管理提交时使用的 Git 身份。全局身份对所有仓库生效，项目身份按仓库单独设置。"
     />
 
-    <div class="kh-settings kh-collapse">
+    <PageSkeleton v-if="initialLoading" variant="git" />
+
+    <div v-else class="kh-settings kh-collapse">
       <div class="kh-settings__col">
         <AlertBox
           v-if="gitError"

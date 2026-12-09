@@ -533,9 +533,9 @@ pub fn find_ssh() -> Option<PathBuf> {
 
 /// 定位 git（供 git 配置模块使用）
 pub fn find_git() -> Option<PathBuf> {
-    if let Some(p) = detect_git().path {
-        return Some(PathBuf::from(p));
-    }
+    // detect_git 内部也是先 which("git")，但它会额外启动 `git --version`
+    // 与两次 `git config` 子进程（Windows 上每次约 0.16 秒）。这里直接定位
+    // 可执行文件，避免每次读项目状态都重复付出这份开销。
     which("git")
 }
 

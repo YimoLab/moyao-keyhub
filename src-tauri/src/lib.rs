@@ -538,43 +538,43 @@ fn agent_preview_cmd(action: String) -> String {
  * ═══════════════════════════════════════════════════════════════ */
 
 /// 读取 Git 全局配置
-#[tauri::command]
+#[tauri::command(async)]
 fn read_git_config() -> KhResult<GitConfig> {
     git::read_git_config()
 }
 
 /// 设置 Git 全局用户
-#[tauri::command]
+#[tauri::command(async)]
 fn write_git_user(name: String, email: String) -> KhResult<GitConfig> {
     git::set_user(&name, &email)
 }
 
 /// 为某域名指定密钥
-#[tauri::command]
+#[tauri::command(async)]
 fn git_set_host_key(host: String, identity: String, user: String) -> KhResult<GitConfig> {
     git::set_host_key(&host, &identity, &user)
 }
 
 /// 移除某域名的密钥映射
-#[tauri::command]
+#[tauri::command(async)]
 fn git_remove_host_key(host: String) -> KhResult<GitConfig> {
     git::remove_host_key(&host)
 }
 
 /// 设置全局 core.sshCommand
-#[tauri::command]
+#[tauri::command(async)]
 fn git_set_ssh_command(command: String) -> KhResult<GitConfig> {
     git::set_core_ssh_command(&command)
 }
 
 /// 清除墨钥写入的 Git 配置
-#[tauri::command]
+#[tauri::command(async)]
 fn git_clear_managed() -> KhResult<GitConfig> {
     git::clear_managed()
 }
 
 /// git 是否可用
-#[tauri::command]
+#[tauri::command(async)]
 fn git_available() -> bool {
     git::git_available()
 }
@@ -586,13 +586,13 @@ fn git_recommend_ssh_command(identity: String) -> String {
 }
 
 /// 读取某个项目目录的 Git 身份（项目级 + 生效值）
-#[tauri::command]
+#[tauri::command(async)]
 fn git_read_project(path: String) -> KhResult<git::ProjectGitInfo> {
     git::read_project(&path)
 }
 
 /// 设置项目级 Git 用户（写入该仓库 .git/config）
-#[tauri::command]
+#[tauri::command(async)]
 fn git_write_project_user(
     path: String,
     name: String,
@@ -602,7 +602,7 @@ fn git_write_project_user(
 }
 
 /// 清除项目级 Git 用户（回退到全局身份）
-#[tauri::command]
+#[tauri::command(async)]
 fn git_clear_project_user(path: String) -> KhResult<git::ProjectGitInfo> {
     git::clear_project_user(&path)
 }
