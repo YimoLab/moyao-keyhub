@@ -9,7 +9,7 @@
  */
 import { markRaw, reactive } from 'vue'
 import { check } from '@tauri-apps/plugin-updater'
-import { relaunch } from '@tauri-apps/plugin-process'
+import { invoke } from '@tauri-apps/api/core'
 import * as api from './api'
 import { toast } from './toast'
 
@@ -111,10 +111,22 @@ export async function downloadAndInstall() {
           break
       }
     })
-    await relaunch()
+  } catch (e) {
+    // 安装阶段失败：明确告知旧版本仍在运行
+    updateState.error = e?.message || String(e)
+    toast(`更新安装失败：${updateState.error}`, 'danger')
+    updateState.downloading = false
+    updateState.installing = false
+    return
+  }
+
+  // 安装成功后再重启。macOS 由 Rust 侧拉起新实例并直接结束旧进程，
+  // 避免旧窗口残留成「新旧两个实例」；重启失败时提示手动退出重开。
+  try {
+    await invoke('restart_app')
   } catch (e) {
     updateState.error = e?.message || String(e)
-    toast(`更新失败：${updateState.error}`, 'danger')
+    toast(`新版本已安装，请手动退出并重新打开应用（自动重启失败：${updateState.error}）`, 'danger')
   } finally {
     updateState.downloading = false
     updateState.installing = false

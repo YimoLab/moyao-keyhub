@@ -19,7 +19,7 @@ import AppModal from '../components/AppModal.vue'
 import PageSkeleton from '../components/PageSkeleton.vue'
 import BrandMark from '../components/BrandMark.vue'
 import { getVersion } from '@tauri-apps/api/app'
-import { relaunch } from '@tauri-apps/plugin-process'
+import { invoke } from '@tauri-apps/api/core'
 import { checkForUpdates, updateState } from '../lib/updater.js'
 import { useEnvStore } from '../lib/store.js'
 import * as api from '../lib/api.js'
@@ -144,7 +144,7 @@ async function setTitlebar(next) {
         return
       }
       try {
-        await relaunch()
+        await invoke('restart_app')
       } catch (e) {
         toast.push(`重启失败：${e.message || e}`, 'danger')
       }

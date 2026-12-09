@@ -57,6 +57,35 @@ use perms::PermInfo;
 use prefs::Prefs;
 
 /* ═══════════════════════════════════════════════════════════════
+ * 0. 应用生命周期
+ * ═══════════════════════════════════════════════════════════════ */
+
+/// 更新完成后的可靠重启。
+///
+/// macOS 上通过 LaunchServices（open -n）拉起新实例后立即结束当前进程：
+/// 不依赖事件循环的退出请求，避免更新后旧进程残留、新旧两个窗口并存。
+/// 其它平台沿用 Tauri 的标准重启语义。
+#[tauri::command]
+fn restart_app(app: tauri::AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::Manager;
+        if let Ok(bundle) = app.path().app_bundle_path() {
+            let _ = std::process::Command::new("/usr/bin/open")
+                .arg("-n")
+                .arg(bundle)
+                .spawn();
+        }
+        // 直接结束当前进程，确保旧窗口不会残留
+        std::process::exit(0);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        app.restart();
+    }
+}
+
+/* ═══════════════════════════════════════════════════════════════
  * 1. 环境自检（PRD 3.1.1）
  * ═══════════════════════════════════════════════════════════════ */
 
@@ -888,6 +917,8 @@ pub fn run() {
             write_prefs,
             patch_prefs,
             reset_prefs,
+            // 应用
+            restart_app,
         ])
         .run(tauri::generate_context!())
         .expect("墨钥启动失败");
