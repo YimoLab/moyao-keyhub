@@ -2,14 +2,17 @@
 /**
  * Git 配置 · 全局与项目级提交身份
  *
- * 全局身份写入 ~/.gitconfig；项目身份只写入所选仓库的 .git/config。
+ * 全局身份写入 ~/.gitconfig；项目身份只写入对应仓库的 .git/config。
  * 所有读写都走系统原生 git config，不直接编辑配置文件，
  * 避免破坏 include、条件包含等用户自定义结构。
+ *
+ * 项目列表保存在本机 localStorage；每次进入页面重新读取各仓库状态。
  */
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import PageHead from '../design/vue/ui/PageHead.vue'
 import FieldInput from '../design/vue/ui/FieldInput.vue'
 import AlertBox from '../design/vue/ui/AlertBox.vue'
+import EmptyState from '../design/vue/ui/EmptyState.vue'
 import Icon from '../design/vue/ui/Icon.vue'
 import { open } from '@tauri-apps/plugin-dialog'
 import * as api from '../lib/api'
@@ -19,18 +22,179 @@ import { useEnvStore } from '../lib/store'
 const toast = useToast()
 const env = useEnvStore()
 
+const PROJECTS_KEY = 'keyhub.git.projects.v1'
+const SELECTED_KEY = 'keyhub.git.selected.v1'
+
+/* ── 全局身份 ──────────────────────────────────────────────── */
 const gitConfig = ref(null)
 const gitLoading = ref(false)
 const gitError = ref('')
 const gitSaving = ref(false)
 const gitGlobalDraft = reactive({ name: '', email: '' })
 
-const gitProjectPath = ref('')
-const gitProject = ref(null)
-const gitProjectDraft = reactive({ name: '', email: '' })
-const gitProjectBusy = ref(false)
+/* ── 项目列表 ──────────────────────────────────────────────── */
+/** 每项：{ path, name, info, error, loading } */
+const projects = ref([])
+const selectedPath = ref('')
+const projectDraft = reactive({ name: '', email: '' })
+const projectBusy = ref(false)
 
-/** 读取全局 Git 身份（~/.gitconfig）与 Git 环境信息 */
+const selectedProject = computed(
+  () => projects.value.find((p) => p.path === selectedPath.value) || null,
+)
+const selectedInfo = computed(() => selectedProject.value?.info || null)
+const draftDirty = computed(() => {
+  const info = selectedInfo.value
+  if (!info) return false
+  return (
+    projectDraft.name.trim() !== (info.localName || '') ||
+    projectDraft.email.trim() !== (info.localEmail || '')
+  )
+})
+
+function baseName(path) {
+  const text = String(path || "")
+  let end = text.length
+  while (end > 0 && (text[end - 1] === "/" || text.charCodeAt(end - 1) === 92)) end -= 1
+  if (!end) return text
+  let start = end
+  while (start > 0 && text[start - 1] !== "/" && text.charCodeAt(start - 1) !== 92) start -= 1
+  return text.slice(start, end)
+}
+
+function readProjectPaths() {
+  try {
+    const raw = localStorage.getItem(PROJECTS_KEY)
+    const list = raw ? JSON.parse(raw) : []
+    return Array.isArray(list) ? list.filter((p) => typeof p === 'string' && p) : []
+  } catch {
+    return []
+  }
+}
+
+function saveProjectPaths() {
+  try {
+    localStorage.setItem(PROJECTS_KEY, JSON.stringify(projects.value.map((p) => p.path)))
+  } catch {
+    /* 本机存储不可用时不影响当前会话 */
+  }
+}
+
+function readSelectedPath() {
+  try {
+    return localStorage.getItem(SELECTED_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+function saveSelectedPath(path) {
+  try {
+    if (path) localStorage.setItem(SELECTED_KEY, path)
+    else localStorage.removeItem(SELECTED_KEY)
+  } catch {
+    /* 忽略 */
+  }
+}
+
+/** 列表项的状态标签 */
+function projectState(p) {
+  if (p.loading) return { text: '读取中', tone: 'neutral' }
+  if (p.error || !p.info) return { text: '无法读取', tone: 'danger' }
+  if (!p.info.isRepo) return { text: '不是 Git 仓库', tone: 'warn' }
+  if (p.info.localName || p.info.localEmail) return { text: '项目身份', tone: 'ok' }
+  if (p.info.effectiveName || p.info.effectiveEmail) return { text: '继承全局', tone: 'neutral' }
+  return { text: '未设置身份', tone: 'warn' }
+}
+
+function syncDraft() {
+  const info = selectedInfo.value
+  projectDraft.name = info?.localName || ''
+  projectDraft.email = info?.localEmail || ''
+}
+
+function selectProject(item) {
+  selectedPath.value = item.path
+  saveSelectedPath(item.path)
+  syncDraft()
+}
+
+/** 读取单个项目状态 */
+async function refreshProject(item) {
+  item.loading = true
+  item.error = ''
+  try {
+    item.info = await api.gitReadProject(item.path)
+  } catch (e) {
+    item.info = null
+    item.error = e.message || String(e)
+  } finally {
+    item.loading = false
+  }
+  if (selectedPath.value === item.path) syncDraft()
+}
+
+/** 从本机列表移除项目（不改动仓库配置） */
+function removeProject(path, silent = false) {
+  const idx = projects.value.findIndex((p) => p.path === path)
+  if (idx < 0) return
+  projects.value.splice(idx, 1)
+  saveProjectPaths()
+  if (selectedPath.value === path) {
+    const next = projects.value[idx] || projects.value[idx - 1] || null
+    selectedPath.value = next?.path || ''
+    saveSelectedPath(selectedPath.value)
+    syncDraft()
+  }
+  if (!silent) toast('已从列表移除；仓库中的 Git 配置未改动', 'info')
+}
+
+/** 添加项目目录 */
+async function addProject(path) {
+  const exist = projects.value.find((p) => p.path === path)
+  if (exist) {
+    selectProject(exist)
+    toast('该目录已在列表中', 'info')
+    return
+  }
+  const item = { path, name: baseName(path), info: null, error: '', loading: true }
+  projects.value.push(item)
+  selectedPath.value = path
+  saveProjectPaths()
+  saveSelectedPath(path)
+  syncDraft()
+  await refreshProject(item)
+  // 选到了仓库子目录时，与同一仓库根的已有项目合并
+  const root = item.info?.root
+  if (root) {
+    const dup = projects.value.find((p) => p !== item && p.info?.root === root)
+    if (dup) {
+      removeProject(item.path, true)
+      selectProject(dup)
+      toast('该仓库已在列表中', 'info')
+    }
+  }
+}
+
+async function pickGitProject() {
+  if (!api.isBackendAvailable()) {
+    toast('后端未连接，暂时无法选择目录', 'danger')
+    return
+  }
+  try {
+    const picked = await open({
+      directory: true,
+      multiple: false,
+      title: '选择 Git 项目目录',
+    })
+    if (!picked || typeof picked !== 'string') return
+    await addProject(picked)
+  } catch (e) {
+    toast(`选择目录失败：${e.message || e}`, 'danger')
+  }
+}
+
+/* ── 全局身份读写 ──────────────────────────────────────────── */
 async function loadGitIdentity() {
   gitLoading.value = true
   gitError.value = ''
@@ -46,7 +210,6 @@ async function loadGitIdentity() {
   }
 }
 
-/** 保存全局身份：git config --global user.name / user.email */
 async function saveGitGlobal() {
   gitSaving.value = true
   try {
@@ -63,86 +226,71 @@ async function saveGitGlobal() {
   }
 }
 
-/** 选择项目目录并读取其 Git 身份 */
-async function pickGitProject() {
-  if (!api.isBackendAvailable()) {
-    toast('后端未连接，暂时无法选择目录', 'danger')
-    return
-  }
+/* ── 项目身份读写 ──────────────────────────────────────────── */
+async function saveProject() {
+  const item = selectedProject.value
+  if (!item?.info?.isRepo) return
+  projectBusy.value = true
   try {
-    const picked = await open({
-      directory: true,
-      multiple: false,
-      title: '选择 Git 项目目录',
-    })
-    if (!picked || typeof picked !== 'string') return
-    await loadGitProject(picked)
-  } catch (e) {
-    toast(`选择目录失败：${e.message || e}`, 'danger')
-  }
-}
-
-async function loadGitProject(path) {
-  gitProjectBusy.value = true
-  try {
-    const info = await api.gitReadProject(path)
-    gitProjectPath.value = path
-    gitProject.value = info
-    gitProjectDraft.name = info.localName || ''
-    gitProjectDraft.email = info.localEmail || ''
-  } catch (e) {
-    gitProject.value = null
-    gitProjectPath.value = ''
-    toast(`读取项目失败：${e.message || e}`, 'danger')
-  } finally {
-    gitProjectBusy.value = false
-  }
-}
-
-/** 保存项目级身份：git config --local user.name / user.email */
-async function saveGitProject() {
-  gitProjectBusy.value = true
-  try {
-    const info = await api.gitWriteProjectUser(
-      gitProjectPath.value,
-      gitProjectDraft.name.trim(),
-      gitProjectDraft.email.trim(),
+    item.info = await api.gitWriteProjectUser(
+      item.path,
+      projectDraft.name.trim(),
+      projectDraft.email.trim(),
     )
-    gitProject.value = info
-    gitProjectDraft.name = info.localName || ''
-    gitProjectDraft.email = info.localEmail || ''
+    syncDraft()
     toast('已保存项目级 Git 身份')
   } catch (e) {
     toast(`保存失败：${e.message || e}`, 'danger')
   } finally {
-    gitProjectBusy.value = false
+    projectBusy.value = false
   }
 }
 
-/** 清除项目级身份，回退到全局 */
-async function clearGitProject() {
-  gitProjectBusy.value = true
+async function clearProject() {
+  const item = selectedProject.value
+  if (!item?.info?.isRepo) return
+  projectBusy.value = true
   try {
-    const info = await api.gitClearProjectUser(gitProjectPath.value)
-    gitProject.value = info
-    gitProjectDraft.name = ''
-    gitProjectDraft.email = ''
+    item.info = await api.gitClearProjectUser(item.path)
+    syncDraft()
     toast('已清除项目级身份，将继承全局设置')
   } catch (e) {
     toast(`清除失败：${e.message || e}`, 'danger')
   } finally {
-    gitProjectBusy.value = false
+    projectBusy.value = false
   }
 }
 
-onMounted(loadGitIdentity)
+/** 读取本机保存的项目列表，并并行获取各仓库状态 */
+async function loadProjects() {
+  const paths = readProjectPaths()
+  if (!paths.length) return
+  projects.value = paths.map((path) => ({
+    path,
+    name: baseName(path),
+    info: null,
+    error: '',
+    loading: true,
+  }))
+  const saved = readSelectedPath()
+  const first = paths.includes(saved) ? saved : paths[0]
+  selectedPath.value = first
+  saveSelectedPath(first)
+  await Promise.all(projects.value.map((p) => refreshProject(p)))
+  syncDraft()
+}
+
+onMounted(() => {
+  loadGitIdentity()
+  loadProjects()
+})
 </script>
 
 <template>
   <div class="kh-page">
     <PageHead
       title="Git 配置"
-      desc="管理提交时使用的 Git 身份。全局身份写入 ~/.gitconfig，项目身份只影响所选仓库。"
+      desc="管理提交时使用的 Git 身份。全局身份对所有仓库生效，项目身份按仓库单独设置。"
     />
 
     <div class="kh-settings kh-collapse">
@@ -198,84 +346,170 @@ onMounted(loadGitIdentity)
 
         <section class="anx-panel">
           <div class="anx-panel__head">
-            <div><h2>项目身份</h2><p>git config --local</p></div>
+            <div><h2>项目身份</h2><p>git config --local · 按仓库单独设置</p></div>
+            <div class="anx-panel__head-actions">
+              <button
+                class="anx-btn anx-btn--sm"
+                :disabled="projectBusy"
+                @click="pickGitProject"
+              >
+                <Icon name="plus" :size="15" />
+                添加项目
+              </button>
+            </div>
           </div>
           <div class="anx-panel__body kh-settings-body">
             <p class="kh-set-desc">
-              只对所选仓库生效，写入该仓库的 <code class="kh-code-inline">.git/config</code>，不影响其它项目。
+              为单个仓库设置独立的提交身份，写入该仓库的
+              <code class="kh-code-inline">.git/config</code>。项目列表保存在本机，下次打开仍会显示。
             </p>
-            <div class="kh-actions kh-wrap">
-              <button class="anx-btn anx-btn--sm" :disabled="gitProjectBusy" @click="pickGitProject">
-                <span v-if="gitProjectBusy" class="anx-btn__spinner" />
-                <Icon v-else name="folder" :size="15" />
-                {{ gitProjectPath ? '重新选择目录' : '选择项目目录' }}
-              </button>
-              <span v-if="gitProjectPath" class="kh-fine kh-mono" style="word-break: break-all">
-                {{ gitProjectPath }}
-              </span>
-            </div>
 
-            <template v-if="gitProject">
-              <p v-if="!gitProject.isRepo" class="kh-fine">
-                该目录不是 Git 仓库（未找到 .git），请选择项目根目录或仓库内的任意子目录。
-              </p>
-              <template v-else>
-                <p class="kh-fine">
-                  仓库根：<span class="kh-mono">{{ gitProject.root }}</span>
-                </p>
-                <FieldInput
-                  v-model="gitProjectDraft.name"
-                  label="项目用户名（user.name）"
-                  :placeholder="
-                    gitProject.effectiveName ? `继承全局：${gitProject.effectiveName}` : '未设置'
-                  "
-                  :hint="
-                    gitProject.localName
-                      ? '当前已设置项目级值'
-                      : gitProject.effectiveName
-                        ? '当前继承全局身份；填写并保存后会覆盖本项目'
-                        : '项目和全局都未设置，提交前 git 会报错'
-                  "
-                  :spellcheck="false"
-                  :disabled="gitProjectBusy"
-                />
-                <FieldInput
-                  v-model="gitProjectDraft.email"
-                  label="项目邮箱（user.email）"
-                  type="email"
-                  :placeholder="
-                    gitProject.effectiveEmail ? `继承全局：${gitProject.effectiveEmail}` : '未设置'
-                  "
-                  :hint="
-                    gitProject.localEmail
-                      ? '当前已设置项目级值'
-                      : gitProject.effectiveEmail
-                        ? '当前继承全局身份；填写并保存后会覆盖本项目'
-                        : '项目和全局都未设置，提交前 git 会报错'
-                  "
-                  :spellcheck="false"
-                  :disabled="gitProjectBusy"
-                />
-                <div class="kh-actions kh-wrap">
-                  <button
-                    class="anx-btn anx-btn--primary anx-btn--sm"
-                    :disabled="gitProjectBusy"
-                    @click="saveGitProject"
-                  >
-                    <span v-if="gitProjectBusy" class="anx-btn__spinner" />
-                    保存项目身份
-                  </button>
-                  <button
-                    v-if="gitProject.localName || gitProject.localEmail"
-                    class="anx-btn anx-btn--ghost anx-btn--sm"
-                    :disabled="gitProjectBusy"
-                    @click="clearGitProject"
-                  >
-                    清除项目级设置
-                  </button>
+            <div class="kh-git-projects">
+              <aside class="kh-git-projects__side">
+                <div class="kh-git-projects__head">
+                  <span class="kh-git-projects__title">已添加项目</span>
+                  <span class="kh-fine">{{ projects.length }} 个</span>
                 </div>
-              </template>
-            </template>
+                <ul v-if="projects.length" class="kh-git-project-list">
+                  <li
+                    v-for="p in projects"
+                    :key="p.path"
+                    class="kh-git-project"
+                    :class="{ 'is-active': p.path === selectedPath }"
+                  >
+                    <button type="button" class="kh-git-project__pick" @click="selectProject(p)">
+                      <Icon name="branch" :size="15" class="kh-git-project__icon" />
+                      <span class="kh-git-project__body">
+                        <span class="kh-git-project__name" :title="p.path">{{ p.name }}</span>
+                        <span class="kh-git-project__path kh-mono" :title="p.path">{{ p.path }}</span>
+                        <span class="anx-badge" :class="`anx-badge--${projectState(p).tone}`">
+                          {{ projectState(p).text }}
+                        </span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      class="anx-iconbtn kh-git-project__remove"
+                      title="从列表移除（不改动仓库配置）"
+                      @click="removeProject(p.path)"
+                    >
+                      <Icon name="trash" :size="14" />
+                    </button>
+                  </li>
+                </ul>
+                <EmptyState
+                  v-else
+                  icon="branch"
+                  title="还没有添加项目"
+                  text="添加任意 Git 仓库，就能单独设置它的提交身份。"
+                />
+              </aside>
+
+              <div class="kh-git-projects__detail">
+                <template v-if="selectedProject">
+                  <div class="kh-git-detail__head">
+                    <div class="kh-git-detail__title">
+                      <div class="kh-set-title">{{ selectedProject.name }}</div>
+                      <div class="kh-fine kh-mono kh-git-detail__path">{{ selectedProject.path }}</div>
+                    </div>
+                    <button
+                      type="button"
+                      class="anx-btn anx-btn--ghost anx-btn--sm"
+                      :disabled="selectedProject.loading || projectBusy"
+                      @click="refreshProject(selectedProject)"
+                    >
+                      <Icon name="refresh" :size="14" />
+                      重新读取
+                    </button>
+                  </div>
+
+                  <p v-if="selectedProject.loading" class="kh-fine">正在读取仓库信息…</p>
+                  <AlertBox
+                    v-else-if="selectedProject.error"
+                    tone="danger"
+                    title="读取项目失败"
+                    :lines="[selectedProject.error]"
+                  />
+                  <template v-else-if="selectedProject.info">
+                    <AlertBox
+                      v-if="!selectedProject.info.isRepo"
+                      tone="warn"
+                      title="不是 Git 仓库"
+                      text="该目录及其上级目录中没有找到 .git，请添加项目根目录或仓库内的任意目录。"
+                    />
+                    <template v-else>
+                      <p class="kh-fine">
+                        仓库根：<span class="kh-mono">{{ selectedProject.info.root }}</span>
+                      </p>
+                      <FieldInput
+                        v-model="projectDraft.name"
+                        label="项目用户名（user.name）"
+                        :placeholder="
+                          selectedProject.info.effectiveName
+                            ? `继承全局：${selectedProject.info.effectiveName}`
+                            : '未设置'
+                        "
+                        :hint="
+                          selectedProject.info.localName
+                            ? '当前已设置项目级值'
+                            : selectedProject.info.effectiveName
+                              ? '当前继承全局身份；填写并保存后会覆盖本项目'
+                              : '项目和全局都未设置，提交前 git 会报错'
+                        "
+                        :spellcheck="false"
+                        :disabled="projectBusy"
+                      />
+                      <FieldInput
+                        v-model="projectDraft.email"
+                        label="项目邮箱（user.email）"
+                        type="email"
+                        :placeholder="
+                          selectedProject.info.effectiveEmail
+                            ? `继承全局：${selectedProject.info.effectiveEmail}`
+                            : '未设置'
+                        "
+                        :hint="
+                          selectedProject.info.localEmail
+                            ? '当前已设置项目级值'
+                            : selectedProject.info.effectiveEmail
+                              ? '当前继承全局身份；填写并保存后会覆盖本项目'
+                              : '项目和全局都未设置，提交前 git 会报错'
+                        "
+                        :spellcheck="false"
+                        :disabled="projectBusy"
+                      />
+                      <div class="kh-actions kh-wrap">
+                        <button
+                          class="anx-btn anx-btn--primary anx-btn--sm"
+                          :disabled="projectBusy"
+                          @click="saveProject"
+                        >
+                          <span v-if="projectBusy" class="anx-btn__spinner" />
+                          保存项目身份
+                        </button>
+                        <button
+                          v-if="
+                            selectedProject.info.localName || selectedProject.info.localEmail
+                          "
+                          class="anx-btn anx-btn--ghost anx-btn--sm"
+                          :disabled="projectBusy"
+                          @click="clearProject"
+                        >
+                          清除项目级设置
+                        </button>
+                        <span v-if="draftDirty && !projectBusy" class="kh-fine">有未保存的修改</span>
+                      </div>
+                    </template>
+                  </template>
+                </template>
+                <EmptyState
+                  v-else
+                  icon="folder"
+                  title="选择一个项目"
+                  text="从左侧选择项目后，这里会显示并编辑它的提交身份。"
+                />
+              </div>
+            </div>
           </div>
         </section>
       </div>
