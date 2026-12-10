@@ -1811,89 +1811,70 @@ body {
   gap: 20px;
 }
 
-/* ── Git 项目列表（主从布局） ──────────────────────────────── */
+/* ── Git 项目列表（单列，行内展开编辑） ───────────────────── */
 
-.kh-git-projects {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 20px;
-  align-items: flex-start;
+.kh-git-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
 }
-.kh-git-projects__side {
-  flex: 0 1 260px;
-  min-width: 220px;
+.kh-git-item {
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
   background: var(--paper);
   overflow: hidden;
+  transition: border-color var(--t) var(--ease);
 }
-.kh-git-projects__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 9px 12px;
-  border-bottom: 1px solid var(--border);
+.kh-git-item.is-open {
+  border-color: color-mix(in srgb, var(--ink) 24%, var(--border));
 }
-.kh-git-projects__title {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: .02em;
-  color: var(--muted-text);
-}
-.kh-git-project-list {
-  list-style: none;
-  margin: 0;
-  padding: 4px;
-  max-height: 400px;
-  overflow-y: auto;
-}
-.kh-git-project {
+.kh-git-item__row {
   display: flex;
   align-items: stretch;
-  border-radius: var(--r-xs);
 }
-.kh-git-project + .kh-git-project {
-  margin-top: 2px;
-}
-.kh-git-project:hover {
-  background: var(--surface-2);
-}
-.kh-git-project.is-active {
-  background: var(--surface-2);
-  box-shadow: inset 0 0 0 1px var(--border);
-}
-.kh-git-project__pick {
+.kh-git-item__pick {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
   align-items: flex-start;
-  gap: 9px;
-  padding: 10px 6px 10px 10px;
+  gap: 10px;
+  padding: 12px 8px 12px 14px;
   border: 0;
-  border-radius: inherit;
   background: transparent;
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--t) var(--ease);
 }
-.kh-git-project__icon {
+.kh-git-item__pick:hover,
+.kh-git-item.is-open .kh-git-item__pick {
+  background: var(--surface-2);
+}
+.kh-git-item__icon {
   flex: none;
-  margin-top: 1px;
+  margin-top: 2px;
   color: var(--muted-text);
 }
-.kh-git-project.is-active .kh-git-project__icon {
+.kh-git-item.is-open .kh-git-item__icon {
   color: var(--ink);
 }
-.kh-git-project__body {
+.kh-git-item__body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  justify-items: start;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
+  flex: 1;
 }
-.kh-git-project__name {
+.kh-git-item__line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.kh-git-item__name {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1901,7 +1882,12 @@ body {
   font-size: 13.5px;
   font-weight: 600;
 }
-.kh-git-project__path {
+.kh-git-item__line .anx-badge {
+  height: 20px;
+  padding: 0 7px;
+  font-size: 11px;
+}
+.kh-git-item__path {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1909,54 +1895,47 @@ body {
   font-size: 11.5px;
   color: var(--muted-text);
 }
-.kh-git-project__body .anx-badge {
-  margin-top: 3px;
-  height: 20px;
-  padding: 0 7px;
-  font-size: 11px;
-}
-.kh-git-project__remove {
+.kh-git-item__actions {
   flex: none;
-  align-self: flex-start;
-  width: 28px;
-  height: 28px;
-  margin: 8px 5px 0 0;
-  opacity: .45;
-}
-.kh-git-project:hover .kh-git-project__remove,
-.kh-git-project:focus-within .kh-git-project__remove,
-.kh-git-project__remove:focus-visible {
-  opacity: 1;
-}
-.kh-git-projects__side .anx-empty {
-  padding: 32px 16px;
-}
-.kh-git-projects__detail {
-  flex: 1 1 320px;
-  min-width: 260px;
-  display: grid;
-  gap: 16px;
-  padding: 16px 18px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-  background: var(--paper);
-}
-.kh-git-projects__detail > .anx-empty {
-  padding: 44px 16px;
-}
-.kh-git-detail__head {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 2px;
+  padding: 9px 10px 0 0;
 }
-.kh-git-detail__title {
-  min-width: 0;
+.kh-git-item__actions .anx-iconbtn {
+  width: 30px;
+  height: 30px;
+  color: var(--muted-text);
+}
+.kh-git-item__actions .anx-iconbtn:hover {
+  color: var(--ink);
+}
+.kh-git-item__actions .anx-iconbtn:disabled {
+  opacity: .4;
+  cursor: default;
+}
+.kh-git-item__remove:hover {
+  color: var(--danger, #c0392b);
+}
+.kh-git-item__edit {
   display: grid;
-  gap: 3px;
+  gap: 14px;
+  padding: 14px 16px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
 }
-.kh-git-detail__path {
+.kh-git-item__root {
   overflow-wrap: anywhere;
+}
+.kh-git-item__fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+@media (max-width: 900px) {
+  .kh-git-item__fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .kh-set-row {
   display: flex;

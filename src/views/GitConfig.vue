@@ -12,6 +12,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import PageHead from '../design/vue/ui/PageHead.vue'
 import PageSkeleton from '../components/PageSkeleton.vue'
 import FieldInput from '../design/vue/ui/FieldInput.vue'
+import TabBar from '../design/vue/ui/TabBar.vue'
 import AlertBox from '../design/vue/ui/AlertBox.vue'
 import EmptyState from '../design/vue/ui/EmptyState.vue'
 import Icon from '../design/vue/ui/Icon.vue'
@@ -34,6 +35,8 @@ const gitSaving = ref(false)
 const gitGlobalDraft = reactive({ name: '', email: '' })
 
 /* ── 项目列表 ──────────────────────────────────────────────── */
+/** 当前标签页：global 全局身份 / projects 项目身份 */
+const tab = ref('global')
 /** 每项：{ path, name, info, error, loading } */
 const projects = ref([])
 const selectedPath = ref('')
@@ -120,6 +123,17 @@ function selectProject(item) {
   selectedPath.value = item.path
   saveSelectedPath(item.path)
   syncDraft()
+}
+
+/** 列表行点击：展开该项目的编辑区；再点一次收起 */
+function toggleProject(item) {
+  if (selectedPath.value === item.path) {
+    selectedPath.value = ''
+    saveSelectedPath('')
+    syncDraft()
+    return
+  }
+  selectProject(item)
 }
 
 /** 读取单个项目状态 */
@@ -298,166 +312,227 @@ onMounted(async () => {
 
     <PageSkeleton v-if="initialLoading" variant="git" />
 
-    <div v-else class="kh-settings kh-collapse">
-      <div class="kh-settings__col">
-        <AlertBox
-          v-if="gitError"
-          tone="danger"
-          title="Git 身份读取失败"
-          :lines="[gitError]"
-        />
-        <AlertBox
-          v-else-if="gitConfig && !gitConfig.available"
-          tone="warn"
-          title="未检测到 Git"
-          text="安装 Git 后才能设置提交身份；可先到环境自检查看安装指引。"
-        />
+    <template v-else>
+      <TabBar :active="tab">
+        <button
+          class="anx-tab"
+          role="tab"
+          :aria-selected="tab === 'global'"
+          @click="tab = 'global'"
+        >
+          全局身份
+        </button>
+        <button
+          class="anx-tab"
+          role="tab"
+          :aria-selected="tab === 'projects'"
+          @click="tab = 'projects'"
+        >
+          项目身份
+          <span v-if="projects.length" class="anx-tab__count">{{ projects.length }}</span>
+        </button>
+      </TabBar>
 
-        <section class="anx-panel">
-          <div class="anx-panel__head">
-            <div><h2>全局身份</h2><p>git config --global</p></div>
-          </div>
-          <div class="anx-panel__body kh-settings-body">
-            <p class="kh-set-desc">
-              写入 <code class="kh-code-inline">~/.gitconfig</code>，对所有未单独设置身份的项目生效。
-            </p>
-            <FieldInput
-              v-model="gitGlobalDraft.name"
-              label="用户名（user.name）"
-              placeholder="例如 Zhang San"
-              :spellcheck="false"
-              :disabled="gitLoading || gitSaving"
-            />
-            <FieldInput
-              v-model="gitGlobalDraft.email"
-              label="邮箱（user.email）"
-              type="email"
-              placeholder="you@example.com"
-              :spellcheck="false"
-              :disabled="gitLoading || gitSaving"
-            />
-            <div class="kh-actions">
-              <button
-                class="anx-btn anx-btn--primary anx-btn--sm"
+      <!-- ══════ 全局身份 ══════ -->
+      <div v-if="tab === 'global'" class="kh-settings kh-collapse">
+        <div class="kh-settings__col">
+          <AlertBox
+            v-if="gitError"
+            tone="danger"
+            title="Git 身份读取失败"
+            :lines="[gitError]"
+          />
+          <AlertBox
+            v-else-if="gitConfig && !gitConfig.available"
+            tone="warn"
+            title="未检测到 Git"
+            text="安装 Git 后才能设置提交身份；可先到环境自检查看安装指引。"
+          />
+
+          <section class="anx-panel">
+            <div class="anx-panel__head">
+              <div><h2>全局身份</h2><p>git config --global</p></div>
+            </div>
+            <div class="anx-panel__body kh-settings-body">
+              <p class="kh-set-desc">
+                写入 <code class="kh-code-inline">~/.gitconfig</code>，对所有未单独设置身份的项目生效。
+              </p>
+              <FieldInput
+                v-model="gitGlobalDraft.name"
+                label="用户名（user.name）"
+                placeholder="例如 Zhang San"
+                :spellcheck="false"
                 :disabled="gitLoading || gitSaving"
-                @click="saveGitGlobal"
-              >
-                <span v-if="gitSaving" class="anx-btn__spinner" />
-                {{ gitSaving ? '保存中…' : '保存全局身份' }}
-              </button>
+              />
+              <FieldInput
+                v-model="gitGlobalDraft.email"
+                label="邮箱（user.email）"
+                type="email"
+                placeholder="you@example.com"
+                :spellcheck="false"
+                :disabled="gitLoading || gitSaving"
+              />
+              <div class="kh-actions">
+                <button
+                  class="anx-btn anx-btn--primary anx-btn--sm"
+                  :disabled="gitLoading || gitSaving"
+                  @click="saveGitGlobal"
+                >
+                  <span v-if="gitSaving" class="anx-btn__spinner" />
+                  {{ gitSaving ? '保存中…' : '保存全局身份' }}
+                </button>
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+        </div>
 
-        <section class="anx-panel">
-          <div class="anx-panel__head">
-            <div><h2>项目身份</h2><p>git config --local · 按仓库单独设置</p></div>
-            <div class="anx-panel__head-actions">
-              <button
-                class="anx-btn anx-btn--sm"
-                :disabled="projectBusy"
-                @click="pickGitProject"
-              >
-                <Icon name="plus" :size="15" />
-                添加项目
-              </button>
+        <div class="kh-settings__col">
+          <section class="anx-panel">
+            <div class="anx-panel__head">
+              <div><h2>Git 环境</h2><p>自动检测</p></div>
             </div>
-          </div>
-          <div class="anx-panel__body kh-settings-body">
-            <p class="kh-set-desc">
-              为单个仓库设置独立的提交身份，写入该仓库的
-              <code class="kh-code-inline">.git/config</code>。项目列表保存在本机，下次打开仍会显示。
-            </p>
-
-            <div class="kh-git-projects">
-              <aside class="kh-git-projects__side">
-                <div class="kh-git-projects__head">
-                  <span class="kh-git-projects__title">已添加项目</span>
-                  <span class="kh-fine">{{ projects.length }} 个</span>
+            <div class="anx-panel__body kh-settings-body">
+              <div class="kh-set-row">
+                <div class="kh-set-main">
+                  <div class="kh-set-title">版本</div>
+                  <div class="kh-set-desc kh-mono">{{ gitConfig?.version || '未检测到 Git' }}</div>
                 </div>
-                <ul v-if="projects.length" class="kh-git-project-list">
-                  <li
-                    v-for="p in projects"
-                    :key="p.path"
-                    class="kh-git-project"
-                    :class="{ 'is-active': p.path === selectedPath }"
-                  >
-                    <button type="button" class="kh-git-project__pick" @click="selectProject(p)">
-                      <Icon name="branch" :size="15" class="kh-git-project__icon" />
-                      <span class="kh-git-project__body">
-                        <span class="kh-git-project__name" :title="p.path">{{ p.name }}</span>
-                        <span class="kh-git-project__path kh-mono" :title="p.path">{{ p.path }}</span>
-                        <span class="anx-badge" :class="`anx-badge--${projectState(p).tone}`">
-                          {{ projectState(p).text }}
-                        </span>
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      class="anx-iconbtn kh-git-project__remove"
-                      title="从列表移除（不改动仓库配置）"
-                      @click="removeProject(p.path)"
-                    >
-                      <Icon name="trash" :size="14" />
-                    </button>
-                  </li>
-                </ul>
-                <EmptyState
-                  v-else
-                  icon="branch"
-                  title="还没有添加项目"
-                  text="添加任意 Git 仓库，就能单独设置它的提交身份。"
-                />
-              </aside>
-
-              <div class="kh-git-projects__detail">
-                <template v-if="selectedProject">
-                  <div class="kh-git-detail__head">
-                    <div class="kh-git-detail__title">
-                      <div class="kh-set-title">{{ selectedProject.name }}</div>
-                      <div class="kh-fine kh-mono kh-git-detail__path">{{ selectedProject.path }}</div>
-                    </div>
-                    <button
-                      type="button"
-                      class="anx-btn anx-btn--ghost anx-btn--sm"
-                      :disabled="selectedProject.loading || projectBusy"
-                      @click="refreshProject(selectedProject)"
-                    >
-                      <Icon name="refresh" :size="14" />
-                      重新读取
-                    </button>
+              </div>
+              <div class="kh-set-row">
+                <div class="kh-set-main">
+                  <div class="kh-set-title">可执行文件</div>
+                  <div class="kh-set-desc kh-mono" style="word-break: break-all">
+                    {{ gitConfig?.path || '—' }}
                   </div>
+                </div>
+              </div>
+              <div class="kh-set-row">
+                <div class="kh-set-main">
+                  <div class="kh-set-title">全局配置文件</div>
+                  <div class="kh-set-desc kh-mono" style="word-break: break-all">
+                    {{ gitConfig?.prettyGitconfigPath || '尚未创建' }}
+                  </div>
+                </div>
+              </div>
+              <div class="kh-set-row">
+                <div class="kh-set-main">
+                  <div class="kh-set-title">墨钥写入</div>
+                  <div class="kh-set-desc">
+                    {{ gitConfig?.managed ? '已写入域名密钥配置' : '无' }}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
 
-                  <p v-if="selectedProject.loading" class="kh-fine">正在读取仓库信息…</p>
+          <section class="anx-panel">
+            <div class="anx-panel__head">
+              <div><h2>身份优先级</h2></div>
+            </div>
+            <div class="anx-panel__body">
+              <p class="kh-fine">
+                项目级身份优先于全局身份。项目级没有设置时，提交会使用全局身份。
+              </p>
+              <p class="kh-fine">
+                工作与个人账号混用时，为每个仓库单独设置项目身份即可，无需反复切换全局配置。
+              </p>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- ══════ 项目身份 ══════ -->
+      <section v-else class="anx-panel">
+        <div class="anx-panel__head">
+          <div><h2>项目身份</h2><p>git config --local · 按仓库单独设置</p></div>
+          <div class="anx-panel__head-actions">
+            <button
+              class="anx-btn anx-btn--sm"
+              :disabled="projectBusy"
+              @click="pickGitProject"
+            >
+              <Icon name="plus" :size="15" />
+              添加项目
+            </button>
+          </div>
+        </div>
+        <div class="anx-panel__body kh-settings-body">
+          <p class="kh-set-desc">
+            为单个仓库设置独立的提交身份，写入该仓库的
+            <code class="kh-code-inline">.git/config</code>。项目列表保存在本机，下次打开仍会显示。
+          </p>
+
+          <ul v-if="projects.length" class="kh-git-list">
+            <li
+              v-for="p in projects"
+              :key="p.path"
+              class="kh-git-item"
+              :class="{ 'is-open': p.path === selectedPath }"
+            >
+              <div class="kh-git-item__row">
+                <button type="button" class="kh-git-item__pick" @click="toggleProject(p)">
+                  <Icon name="branch" :size="15" class="kh-git-item__icon" />
+                  <span class="kh-git-item__body">
+                    <span class="kh-git-item__line">
+                      <span class="kh-git-item__name" :title="p.path">{{ p.name }}</span>
+                      <span class="anx-badge" :class="`anx-badge--${projectState(p).tone}`">
+                        {{ projectState(p).text }}
+                      </span>
+                    </span>
+                    <span class="kh-git-item__path kh-mono" :title="p.path">{{ p.path }}</span>
+                  </span>
+                </button>
+                <div class="kh-git-item__actions">
+                  <button
+                    type="button"
+                    class="anx-iconbtn"
+                    title="重新读取"
+                    :disabled="p.loading"
+                    @click="refreshProject(p)"
+                  >
+                    <Icon name="refresh" :size="14" />
+                  </button>
+                  <button
+                    type="button"
+                    class="anx-iconbtn kh-git-item__remove"
+                    title="从列表移除（不改动仓库配置）"
+                    @click="removeProject(p.path)"
+                  >
+                    <Icon name="trash" :size="14" />
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="p.path === selectedPath" class="kh-git-item__edit">
+                <p v-if="p.loading" class="kh-fine">正在读取仓库信息…</p>
+                <AlertBox
+                  v-else-if="p.error"
+                  tone="danger"
+                  title="读取项目失败"
+                  :lines="[p.error]"
+                />
+                <template v-else-if="p.info">
                   <AlertBox
-                    v-else-if="selectedProject.error"
-                    tone="danger"
-                    title="读取项目失败"
-                    :lines="[selectedProject.error]"
+                    v-if="!p.info.isRepo"
+                    tone="warn"
+                    title="不是 Git 仓库"
+                    text="该目录及其上级目录中没有找到 .git，请添加项目根目录或仓库内的任意目录。"
                   />
-                  <template v-else-if="selectedProject.info">
-                    <AlertBox
-                      v-if="!selectedProject.info.isRepo"
-                      tone="warn"
-                      title="不是 Git 仓库"
-                      text="该目录及其上级目录中没有找到 .git，请添加项目根目录或仓库内的任意目录。"
-                    />
-                    <template v-else>
-                      <p class="kh-fine">
-                        仓库根：<span class="kh-mono">{{ selectedProject.info.root }}</span>
-                      </p>
+                  <template v-else>
+                    <p class="kh-fine kh-git-item__root">
+                      仓库根：<span class="kh-mono">{{ p.info.root }}</span>
+                    </p>
+                    <div class="kh-git-item__fields">
                       <FieldInput
                         v-model="projectDraft.name"
                         label="项目用户名（user.name）"
                         :placeholder="
-                          selectedProject.info.effectiveName
-                            ? `继承全局：${selectedProject.info.effectiveName}`
-                            : '未设置'
+                          p.info.effectiveName ? `继承全局：${p.info.effectiveName}` : '未设置'
                         "
                         :hint="
-                          selectedProject.info.localName
+                          p.info.localName
                             ? '当前已设置项目级值'
-                            : selectedProject.info.effectiveName
+                            : p.info.effectiveName
                               ? '当前继承全局身份；填写并保存后会覆盖本项目'
                               : '项目和全局都未设置，提交前 git 会报错'
                         "
@@ -469,109 +544,52 @@ onMounted(async () => {
                         label="项目邮箱（user.email）"
                         type="email"
                         :placeholder="
-                          selectedProject.info.effectiveEmail
-                            ? `继承全局：${selectedProject.info.effectiveEmail}`
-                            : '未设置'
+                          p.info.effectiveEmail ? `继承全局：${p.info.effectiveEmail}` : '未设置'
                         "
                         :hint="
-                          selectedProject.info.localEmail
+                          p.info.localEmail
                             ? '当前已设置项目级值'
-                            : selectedProject.info.effectiveEmail
+                            : p.info.effectiveEmail
                               ? '当前继承全局身份；填写并保存后会覆盖本项目'
                               : '项目和全局都未设置，提交前 git 会报错'
                         "
                         :spellcheck="false"
                         :disabled="projectBusy"
                       />
-                      <div class="kh-actions kh-wrap">
-                        <button
-                          class="anx-btn anx-btn--primary anx-btn--sm"
-                          :disabled="projectBusy"
-                          @click="saveProject"
-                        >
-                          <span v-if="projectBusy" class="anx-btn__spinner" />
-                          保存项目身份
-                        </button>
-                        <button
-                          v-if="
-                            selectedProject.info.localName || selectedProject.info.localEmail
-                          "
-                          class="anx-btn anx-btn--ghost anx-btn--sm"
-                          :disabled="projectBusy"
-                          @click="clearProject"
-                        >
-                          清除项目级设置
-                        </button>
-                        <span v-if="draftDirty && !projectBusy" class="kh-fine">有未保存的修改</span>
-                      </div>
-                    </template>
+                    </div>
+                    <div class="kh-actions kh-wrap">
+                      <button
+                        class="anx-btn anx-btn--primary anx-btn--sm"
+                        :disabled="projectBusy"
+                        @click="saveProject"
+                      >
+                        <span v-if="projectBusy" class="anx-btn__spinner" />
+                        保存项目身份
+                      </button>
+                      <button
+                        v-if="p.info.localName || p.info.localEmail"
+                        class="anx-btn anx-btn--ghost anx-btn--sm"
+                        :disabled="projectBusy"
+                        @click="clearProject"
+                      >
+                        清除项目级设置
+                      </button>
+                      <span v-if="draftDirty && !projectBusy" class="kh-fine">有未保存的修改</span>
+                    </div>
                   </template>
                 </template>
-                <EmptyState
-                  v-else
-                  icon="folder"
-                  title="选择一个项目"
-                  text="从左侧选择项目后，这里会显示并编辑它的提交身份。"
-                />
               </div>
-            </div>
-          </div>
-        </section>
-      </div>
+            </li>
+          </ul>
 
-      <div class="kh-settings__col">
-        <section class="anx-panel">
-          <div class="anx-panel__head">
-            <div><h2>Git 环境</h2><p>自动检测</p></div>
-          </div>
-          <div class="anx-panel__body kh-settings-body">
-            <div class="kh-set-row">
-              <div class="kh-set-main">
-                <div class="kh-set-title">版本</div>
-                <div class="kh-set-desc kh-mono">{{ gitConfig?.version || '未检测到 Git' }}</div>
-              </div>
-            </div>
-            <div class="kh-set-row">
-              <div class="kh-set-main">
-                <div class="kh-set-title">可执行文件</div>
-                <div class="kh-set-desc kh-mono" style="word-break: break-all">
-                  {{ gitConfig?.path || '—' }}
-                </div>
-              </div>
-            </div>
-            <div class="kh-set-row">
-              <div class="kh-set-main">
-                <div class="kh-set-title">全局配置文件</div>
-                <div class="kh-set-desc kh-mono" style="word-break: break-all">
-                  {{ gitConfig?.prettyGitconfigPath || '尚未创建' }}
-                </div>
-              </div>
-            </div>
-            <div class="kh-set-row">
-              <div class="kh-set-main">
-                <div class="kh-set-title">墨钥写入</div>
-                <div class="kh-set-desc">
-                  {{ gitConfig?.managed ? '已写入域名密钥配置' : '无' }}
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section class="anx-panel">
-          <div class="anx-panel__head">
-            <div><h2>身份优先级</h2></div>
-          </div>
-          <div class="anx-panel__body">
-            <p class="kh-fine">
-              项目级身份优先于全局身份。项目级没有设置时，提交会使用全局身份。
-            </p>
-            <p class="kh-fine">
-              工作与个人账号混用时，为每个仓库单独设置项目身份即可，无需反复切换全局配置。
-            </p>
-          </div>
-        </section>
-      </div>
-    </div>
+          <EmptyState
+            v-else
+            icon="branch"
+            title="还没有添加项目"
+            text="添加任意 Git 仓库，就能单独设置它的提交身份。"
+          />
+        </div>
+      </section>
+    </template>
   </div>
 </template>
