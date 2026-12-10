@@ -286,11 +286,6 @@ body {
     width: 190px;
   }
 }
-@media (max-width: 1023px) {
-  .kh-win-controls {
-    display: none;
-  }
-}
 @media (max-width: 720px) {
   .kh-search {
     display: none;
