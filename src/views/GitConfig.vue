@@ -142,13 +142,42 @@ async function refreshProject(item) {
   item.error = ''
   try {
     item.info = await api.gitReadProject(item.path)
+    item.remote = item.info?.isRepo
+      ? await api.gitCheckRemote(item.path).catch(() => null)
+      : null
   } catch (e) {
     item.info = null
+    item.remote = null
     item.error = e.message || String(e)
   } finally {
     item.loading = false
   }
   if (selectedPath.value === item.path) syncDraft()
+}
+
+/* ── remote 兼容性一键修复 ─────────────────────────────────── */
+const remoteBusy = ref('')
+
+async function fixRemote(item) {
+  if (remoteBusy.value) return
+  remoteBusy.value = item.path
+  try {
+    item.remote = await api.gitFixRemoteAlias(item.path)
+    toast('已把仓库 origin 改为使用 SSH 别名')
+  } catch (e) {
+    toast(`修复失败：${e.message || e}`, 'danger')
+  } finally {
+    remoteBusy.value = ''
+  }
+}
+
+async function copyRemoteUrl(url) {
+  try {
+    await navigator.clipboard.writeText(url)
+    toast('已复制 origin 地址')
+  } catch {
+    toast('复制失败，请手动选中复制', 'danger')
+  }
 }
 
 /** 从本机列表移除项目（不改动仓库配置） */
@@ -174,7 +203,7 @@ async function addProject(path) {
     toast('该目录已在列表中', 'info')
     return
   }
-  const item = { path, name: baseName(path), info: null, error: '', loading: true }
+  const item = { path, name: baseName(path), info: null, remote: null, error: '', loading: true }
   projects.value.push(item)
   selectedPath.value = path
   saveProjectPaths()
@@ -286,6 +315,7 @@ async function loadProjects() {
     path,
     name: baseName(path),
     info: null,
+    remote: null,
     error: '',
     loading: true,
   }))
@@ -522,6 +552,43 @@ onMounted(async () => {
                     <p class="kh-fine kh-git-item__root">
                       仓库根：<span class="kh-mono">{{ p.info.root }}</span>
                     </p>
+
+                    <!-- origin remote 与 SSH Config 的兼容性 -->
+                    <template v-if="p.remote">
+                      <AlertBox
+                        v-if="!p.remote.ok"
+                        tone="warn"
+                        title="该仓库的 origin 不会命中现有 SSH Config"
+                        :lines="[p.remote.message, p.remote.hint].filter(Boolean)"
+                      />
+                      <p v-else class="kh-fine">
+                        <Icon name="check" :size="12" />
+                        {{ p.remote.message }}
+                      </p>
+                      <div
+                        v-if="p.remote.suggestedUrl"
+                        class="kh-actions kh-wrap"
+                      >
+                        <button
+                          class="anx-btn anx-btn--primary anx-btn--sm"
+                          :disabled="remoteBusy === p.path"
+                          @click="fixRemote(p)"
+                        >
+                          <span v-if="remoteBusy === p.path" class="anx-btn__spinner" />
+                          把 origin 改为使用别名「{{ p.remote.fixAlias }}」
+                        </button>
+                        <button
+                          class="anx-btn anx-btn--ghost anx-btn--sm"
+                          type="button"
+                          @click="copyRemoteUrl(p.remote.suggestedUrl)"
+                        >
+                          <Icon name="copy" :size="13" />
+                          复制建议地址
+                        </button>
+                        <code class="kh-code-inline">{{ p.remote.suggestedUrl }}</code>
+                      </div>
+                    </template>
+
                     <div class="kh-git-item__fields">
                       <FieldInput
                         v-model="projectDraft.name"

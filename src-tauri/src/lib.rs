@@ -434,7 +434,7 @@ fn fix_all_permissions() -> KhResult<usize> {
  * ═══════════════════════════════════════════════════════════════ */
 
 /// 执行连通测试（会发起真实网络连接，前端需先二次确认）
-#[tauri::command]
+#[tauri::command(async)]
 fn test_connection(opts: TestOpts) -> KhResult<TestResult> {
     conn_test::test_connection(opts)
 }
@@ -486,31 +486,31 @@ fn platform() -> String {
  * ═══════════════════════════════════════════════════════════════ */
 
 /// agent 状态
-#[tauri::command]
+#[tauri::command(async)]
 fn agent_status() -> AgentStatus {
     agent::status()
 }
 
 /// 启动 agent
-#[tauri::command]
+#[tauri::command(async)]
 fn agent_start() -> KhResult<AgentStatus> {
     agent::start_agent()
 }
 
 /// 停止 agent
-#[tauri::command]
+#[tauri::command(async)]
 fn agent_stop() -> KhResult<AgentStatus> {
     agent::stop_agent()
 }
 
 /// 把密钥加入 agent
-#[tauri::command]
+#[tauri::command(async)]
 fn agent_add_key(filename: String, lifetime: Option<u32>) -> KhResult<AgentStatus> {
     agent::add_key(&filename, lifetime.unwrap_or(0))
 }
 
 /// 从 agent 移除密钥
-#[tauri::command]
+#[tauri::command(async)]
 fn agent_remove_key(filename: String) -> KhResult<AgentStatus> {
     agent::remove_key(&filename)
 }
@@ -605,6 +605,18 @@ fn git_write_project_user(
 #[tauri::command(async)]
 fn git_clear_project_user(path: String) -> KhResult<git::ProjectGitInfo> {
     git::clear_project_user(&path)
+}
+
+/// 检查仓库 origin 与 SSH Config 的兼容性
+#[tauri::command(async)]
+fn git_check_remote(path: String) -> KhResult<git::RemoteCompat> {
+    git::check_remote(&path)
+}
+
+/// 把仓库 origin 的主机名替换为建议的 Host 别名
+#[tauri::command(async)]
+fn git_fix_remote_alias(path: String) -> KhResult<git::RemoteCompat> {
+    git::fix_remote_alias(&path)
 }
 
 /* ═══════════════════════════════════════════════════════════════
@@ -925,6 +937,8 @@ pub fn run() {
             git_read_project,
             git_write_project_user,
             git_clear_project_user,
+            git_check_remote,
+            git_fix_remote_alias,
             // 备份
             preview_backup,
             create_backup,

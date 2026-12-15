@@ -392,6 +392,321 @@ pub fn clear_project_user(path: &str) -> KhResult<ProjectGitInfo> {
     read_project(path)
 }
 
+/// 仓库 origin remote 与 SSH config 的兼容性检查结果
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteCompat {
+    pub path: String,
+    pub is_repo: bool,
+    /// origin 地址原文（未配置时为 None）
+    pub origin_url: Option<String>,
+    /// 从 SSH 地址解析出的目标主机名
+    pub target_host: Option<String>,
+    /// 该 origin 实际命中的 Host 条目
+    pub matched_alias: Option<String>,
+    /// 命中方式：`alias` | `hostname`
+    pub matched_by: String,
+    /// 是否兼容
+    pub ok: bool,
+    /// 同一主机但关闭了「同时匹配主机名」的条目别名（可一键修复）
+    pub fix_alias: Option<String>,
+    /// 把 origin 的主机名替换成别名后的地址（一键修复用）
+    pub suggested_url: Option<String>,
+    pub message: String,
+    pub hint: String,
+}
+
+struct ParsedRemote {
+    /// `ssh` | `https` | `other`
+    scheme: &'static str,
+    scp_like: bool,
+    user: Option<String>,
+    host: String,
+    port: Option<String>,
+    path: String,
+}
+
+fn split_host_port(s: &str) -> (String, Option<String>) {
+    if let Some((h, p)) = s.rsplit_once(':') {
+        if !h.is_empty() && p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty() {
+            return (h.to_string(), Some(p.to_string()));
+        }
+    }
+    (s.to_string(), None)
+}
+
+fn parse_remote_url(url: &str) -> ParsedRemote {
+    let s = url.trim();
+    if let Some(rest) = s.strip_prefix("ssh://") {
+        let (authority, path) = match rest.split_once('/') {
+            Some((a, p)) => (a, format!("/{}", p)),
+            None => (rest, String::new()),
+        };
+        let (user, hostport) = match authority.rsplit_once('@') {
+            Some((u, h)) => (Some(u.to_string()), h),
+            None => (None, authority),
+        };
+        let (host, port) = split_host_port(hostport);
+        return ParsedRemote {
+            scheme: "ssh",
+            scp_like: false,
+            user,
+            host,
+            port,
+            path,
+        };
+    }
+    if s.starts_with("http://") || s.starts_with("https://") {
+        let after = s.split_once("://").map(|(_, r)| r).unwrap_or("");
+        let hostport = after.split('/').next().unwrap_or("");
+        let hostport = hostport.rsplit_once('@').map(|(_, h)| h).unwrap_or(hostport);
+        let (host, _port) = split_host_port(hostport);
+        return ParsedRemote {
+            scheme: "https",
+            scp_like: false,
+            user: None,
+            host,
+            port: None,
+            path: String::new(),
+        };
+    }
+    // scp 风格：[user@]host:path（排除 Windows 盘符 C:\）
+    if !s.contains("://") {
+        if let Some((left, path)) = s.split_once(':') {
+            if !left.contains('/') && !left.contains('\\') {
+                let (user, host) = match left.rsplit_once('@') {
+                    Some((u, h)) => (Some(u.to_string()), h),
+                    None => (None, left),
+                };
+                if host.len() > 1 {
+                    return ParsedRemote {
+                        scheme: "ssh",
+                        scp_like: true,
+                        user,
+                        host: host.to_string(),
+                        port: None,
+                        path: path.to_string(),
+                    };
+                }
+            }
+        }
+    }
+    ParsedRemote {
+        scheme: "other",
+        scp_like: false,
+        user: None,
+        host: String::new(),
+        port: None,
+        path: String::new(),
+    }
+}
+
+fn replace_remote_host(parsed: &ParsedRemote, alias: &str) -> Option<String> {
+    if parsed.scp_like {
+        return Some(match &parsed.user {
+            Some(u) => format!("{}@{}:{}", u, alias, parsed.path),
+            None => format!("{}:{}", alias, parsed.path),
+        });
+    }
+    if parsed.scheme == "ssh" {
+        let user = parsed
+            .user
+            .as_ref()
+            .map(|u| format!("{}@", u))
+            .unwrap_or_default();
+        let port = parsed
+            .port
+            .as_ref()
+            .map(|p| format!(":{}", p))
+            .unwrap_or_default();
+        return Some(format!("ssh://{}{}{}{}", user, alias, port, parsed.path));
+    }
+    None
+}
+
+/// Host 模式匹配：支持 `*` / `?` 通配，大小写不敏感
+fn pattern_matches(pattern: &str, host: &str) -> bool {
+    let p: Vec<char> = pattern.to_ascii_lowercase().chars().collect();
+    let h: Vec<char> = host.to_ascii_lowercase().chars().collect();
+    let (mut pi, mut hi) = (0usize, 0usize);
+    let (mut star, mut mark) = (None::<usize>, 0usize);
+    while hi < h.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == h[hi]) {
+            pi += 1;
+            hi += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            mark = hi;
+            pi += 1;
+        } else if let Some(st) = star {
+            pi = st + 1;
+            mark += 1;
+            hi = mark;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+/// 检查仓库 origin 与 SSH config 是否兼容。
+///
+/// 典型场景：仓库 clone 下来 origin 默认是原始主机名，
+/// 而 config 里只有别名匹配时，git 操作不会用到这套配置。
+pub fn check_remote(path: &str) -> KhResult<RemoteCompat> {
+    let git = require_git()?;
+    let dir = resolve_dir(path)?;
+    let shown = paths::pretty(&dir);
+    let base = RemoteCompat {
+        path: shown.clone(),
+        is_repo: false,
+        origin_url: None,
+        target_host: None,
+        matched_alias: None,
+        matched_by: String::new(),
+        ok: true,
+        fix_alias: None,
+        suggested_url: None,
+        message: String::new(),
+        hint: String::new(),
+    };
+
+    let root = repo_root(&git, &dir)?;
+    if root.is_none() {
+        return Ok(RemoteCompat {
+            message: "不是 Git 仓库，跳过检查".into(),
+            ..base
+        });
+    }
+
+    let (code, stdout, _) = run_git_in(&git, &dir, &["remote", "get-url", "origin"])?;
+    let origin = if code == 0 { stdout.trim().to_string() } else { String::new() };
+    if origin.is_empty() {
+        return Ok(RemoteCompat {
+            is_repo: true,
+            message: "没有配置 origin remote，无需检查".into(),
+            ..base
+        });
+    }
+
+    let parsed = parse_remote_url(&origin);
+    let mut with_repo = RemoteCompat {
+        is_repo: true,
+        origin_url: Some(origin.clone()),
+        target_host: Some(parsed.host.clone()),
+        ..base
+    };
+
+    if parsed.scheme == "https" {
+        with_repo.message = format!("origin 使用 HTTPS 地址（{}），不走 SSH config", parsed.host);
+        with_repo.hint = "如需使用 SSH 密钥，可把 origin 改为 git@主机:路径".into();
+        return Ok(with_repo);
+    }
+    if parsed.scheme != "ssh" || parsed.host.is_empty() {
+        with_repo.message = "origin 不是 SSH 地址，跳过检查".into();
+        return Ok(with_repo);
+    }
+
+    let host = parsed.host.clone();
+    let mut matched: Option<(String, &'static str)> = None;
+    let mut fix_alias: Option<String> = None;
+    if let Ok(doc) = crate::config::read_config() {
+        for h in doc.hosts.iter() {
+            let alias = h.alias.trim();
+            if alias.is_empty() {
+                continue;
+            }
+            let patterns = crate::config::host_match_patterns(h);
+            if patterns.iter().any(|p| pattern_matches(p, &host)) {
+                let by = if alias.eq_ignore_ascii_case(&host)
+                    || h.hostname.trim().is_empty()
+                    || !h.match_hostname
+                {
+                    "alias"
+                } else if h.hostname.trim().eq_ignore_ascii_case(&host) {
+                    "hostname"
+                } else {
+                    "alias"
+                };
+                matched = Some((alias.to_string(), by));
+                break;
+            }
+            let same_hostname_closed = !h.match_hostname
+                && !h.hostname.trim().is_empty()
+                && h.hostname.trim().eq_ignore_ascii_case(&host);
+            if same_hostname_closed && fix_alias.is_none() {
+                fix_alias = Some(alias.to_string());
+            }
+        }
+    }
+
+    if let Some((alias, by)) = matched {
+        with_repo.ok = true;
+        with_repo.matched_alias = Some(alias.clone());
+        with_repo.matched_by = by.to_string();
+        with_repo.message = if by == "hostname" {
+            format!(
+                "origin 主机 `{}` 命中 Host「{}」（通过同时匹配主机名）",
+                host, alias
+            )
+        } else {
+            format!("origin 主机 `{}` 命中 Host「{}」", host, alias)
+        };
+        return Ok(with_repo);
+    }
+
+    if let Some(alias) = fix_alias {
+        with_repo.ok = false;
+        with_repo.fix_alias = Some(alias.clone());
+        with_repo.suggested_url = replace_remote_host(&parsed, &alias);
+        with_repo.message = format!(
+            "该仓库的 origin 使用原始主机名 `{}`，config 中只有 Host「{}」且未开启「同时匹配主机名本身」，git 不会用到这套配置",
+            host, alias
+        );
+        with_repo.hint = format!(
+            "把 origin 改为使用别名「{}」，或到 SSH Config 为该条目开启「同时匹配主机名本身」",
+            alias
+        );
+        return Ok(with_repo);
+    }
+
+    with_repo.ok = false;
+    with_repo.message = format!("config 中没有匹配 `{}` 的 Host 配置", host);
+    with_repo.hint = "如需为该仓库指定密钥，可在 SSH Config 中为该主机新增配置".into();
+    Ok(with_repo)
+}
+
+/// 把仓库 origin 的主机名替换为建议的 Host 别名（一键修复）
+pub fn fix_remote_alias(path: &str) -> KhResult<RemoteCompat> {
+    let git = require_git()?;
+    let dir = resolve_dir(path)?;
+    let cur = check_remote(path)?;
+    let Some(suggested) = cur.suggested_url.clone() else {
+        return Err(KhError::InvalidInput(
+            "该仓库当前不需要此修复（或没有可用的别名建议）".into(),
+        ));
+    };
+    let (code, _o, err) = run_git_in(&git, &dir, &["remote", "set-url", "origin", &suggested])?;
+    if code != 0 {
+        return Err(KhError::CommandFailed(format!(
+            "改写 origin 失败：{}",
+            if err.is_empty() { "未知错误" } else { &err }
+        )));
+    }
+    crate::audit::log(
+        crate::audit::CAT_CONFIG,
+        "git.remote.alias",
+        &format!("将仓库 {} 的 origin 改为 {}", cur.path, suggested),
+        "ok",
+        &cur.path,
+        &suggested,
+    );
+    check_remote(path)
+}
+
 /// 校验 git 可用性
 pub fn git_available() -> bool {
     env::find_git().is_some()
@@ -619,4 +934,50 @@ fn set_local(
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_scp_style_remote() {
+        let p = parse_remote_url("git@codehub.devcloud.cn-north-4.huaweicloud.com:owner/repo.git");
+        assert_eq!(p.scheme, "ssh");
+        assert!(p.scp_like);
+        assert_eq!(p.user.as_deref(), Some("git"));
+        assert_eq!(p.host, "codehub.devcloud.cn-north-4.huaweicloud.com");
+        assert_eq!(p.path, "owner/repo.git");
+        assert_eq!(
+            replace_remote_host(&p, "FTMS-Huawei").as_deref(),
+            Some("git@FTMS-Huawei:owner/repo.git")
+        );
+    }
+
+    #[test]
+    fn parse_ssh_scheme_remote_keeps_port() {
+        let p = parse_remote_url("ssh://git@github.com:22/owner/repo.git");
+        assert_eq!(p.scheme, "ssh");
+        assert_eq!(p.host, "github.com");
+        assert_eq!(p.port.as_deref(), Some("22"));
+        assert_eq!(
+            replace_remote_host(&p, "gh").as_deref(),
+            Some("ssh://git@gh:22/owner/repo.git")
+        );
+    }
+
+    #[test]
+    fn https_and_local_remotes_are_not_ssh() {
+        assert_eq!(parse_remote_url("https://github.com/a/b.git").scheme, "https");
+        assert_eq!(parse_remote_url(r"C:\repos\demo").scheme, "other");
+        assert_eq!(parse_remote_url("/home/me/demo").scheme, "other");
+    }
+
+    #[test]
+    fn wildcard_pattern_match() {
+        assert!(pattern_matches("github.com", "GitHub.com"));
+        assert!(pattern_matches("*.example.com", "git.example.com"));
+        assert!(pattern_matches("web-?", "web-1"));
+        assert!(!pattern_matches("github.com", "gitlab.com"));
+    }
 }

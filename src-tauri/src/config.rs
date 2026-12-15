@@ -237,8 +237,10 @@ pub fn parse_hosts(raw: &str) -> KhResult<(Vec<HostEntry>, Vec<String>)> {
                 if let Some(rest) = trimmed.trim_start_matches('#').trim().strip_prefix("───") {
                     let body = rest.trim().trim_end_matches("───").trim();
                     // 形如 `github-work · 工作账号 · 由墨钥管理`
+                    // 无备注时只有 `别名 · 由墨钥管理`，第二段是固定后缀，不能当成用户备注，
+                    // 否则加载后备注框与列表都会显示「由墨钥管理」，预览还会重复两次。
                     let parts: Vec<&str> = body.split('·').map(|s| s.trim()).collect();
-                    if parts.len() >= 2 {
+                    if parts.len() >= 2 && !parts[1].is_empty() && parts[1] != "由墨钥管理" {
                         pending_note = parts[1].to_string();
                     }
                 }
@@ -328,7 +330,7 @@ fn drop_hostname_from_extra(h: &mut HostEntry) {
 /// 该条目在 `Host` 行上实际声明的匹配模式（去重、忽略大小写）。
 ///
 /// 顺序：别名 → HostName（开关开启且与别名不同）→ 额外 HostAlias。
-fn host_match_patterns(h: &HostEntry) -> Vec<String> {
+pub(crate) fn host_match_patterns(h: &HostEntry) -> Vec<String> {
     let mut patterns: Vec<String> = Vec::new();
     let alias = h.alias.trim();
     if !alias.is_empty() {
@@ -1241,5 +1243,30 @@ mod tests {
             !issues.iter().any(|i| i.message.contains("占用")),
             "关闭后不应报冲突: {issues:?}"
         );
+    }
+
+    /// 无备注条目的固定后缀「由墨钥管理」不能被解析成用户备注，
+    /// 否则表单备注框、左侧列表和预览都会多出/重复这个后缀。
+    #[test]
+    fn default_managed_suffix_is_not_parsed_as_note() {
+        let hosts = vec![HostEntry {
+            alias: "FTMS-Huawei".into(),
+            hostname: "codehub.devcloud.cn-north-4.huaweicloud.com".into(),
+            ..Default::default()
+        }];
+        let raw = apply_managed("", &hosts);
+        assert!(raw.contains("# ─── FTMS-Huawei · 由墨钥管理\n"), "{raw}");
+        let (parsed, _) = parse_hosts(&raw).unwrap();
+        assert_eq!(parsed[0].note, "", "固定后缀不应进入 note: {:?}", parsed[0].note);
+
+        // 用户真实备注仍然正常解析
+        let with_note = vec![HostEntry {
+            alias: "gh".into(),
+            note: "工作账号".into(),
+            ..Default::default()
+        }];
+        let raw2 = apply_managed("", &with_note);
+        let (parsed2, _) = parse_hosts(&raw2).unwrap();
+        assert_eq!(parsed2[0].note, "工作账号");
     }
 }

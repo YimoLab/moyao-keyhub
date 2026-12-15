@@ -1214,6 +1214,25 @@ body {
 .kh-issue--info .kh-issue__icon {
   color: var(--link);
 }
+.kh-issue--ok {
+  border-color: color-mix(in srgb, var(--ok) 28%, transparent);
+  background: var(--ok-soft);
+}
+.kh-issue--ok .kh-issue__icon {
+  color: var(--ok);
+}
+.kh-cfg-conntest {
+  display: grid;
+  gap: 8px;
+}
+.kh-cfg-conntest__title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
 .kh-issue__msg {
   font-size: 12.5px;
   line-height: 1.55;

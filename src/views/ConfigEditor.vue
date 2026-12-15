@@ -19,6 +19,7 @@ import AlertBox from '../design/vue/ui/AlertBox.vue'
 import FieldInput from '../design/vue/ui/FieldInput.vue'
 import SelectMenu from '../design/vue/ui/SelectMenu.vue'
 import SegmentedControl from '../design/vue/ui/SegmentedControl.vue'
+import CodeBox from '../design/vue/ui/CodeBox.vue'
 import AppModal from '../components/AppModal.vue'
 import AppDrawer from '../components/AppDrawer.vue'
 import AppErrorState from '../components/AppErrorState.vue'
@@ -59,6 +60,8 @@ async function load() {
       ...h,
       extra: h.extra || [],
       matchHostname: h.matchHostname !== false,
+      // 旧版本把固定后缀解析成了备注，加载时清理掉
+      note: (h.note || '').trim() === '由墨钥管理' ? '' : (h.note || ''),
     }))
     rawText.value = d.raw || ''
     origin.value = {
@@ -293,6 +296,7 @@ async function askSave() {
 async function doSave() {
   saving.value = true
   saveError.value = ''
+  const beforeHosts = (doc.value?.hosts || []).map((h) => ({ ...h }))
   try {
     let res
     if (mode.value === 'form') {
@@ -307,6 +311,8 @@ async function doSave() {
     saveOpen.value = false
     await load()
     await store.refreshEnv()
+    // 保存成功后自动对本次连接相关字段有变化的 Host 做一次连通性检测
+    runPostSaveCheck(changedAliases(beforeHosts, doc.value?.hosts || []))
   } catch (e) {
     // 停在弹窗里展示完整原因；同时刷新校验清单，标出具体是哪个 Host
     saveError.value = e.message || '保存失败'
@@ -314,6 +320,81 @@ async function doSave() {
     if (hasBlocking.value) focusFirstError()
   } finally {
     saving.value = false
+  }
+}
+
+/* ══════ 保存后连通性检测 ══════ */
+const connTests = ref([])
+const connTesting = ref(false)
+
+function connFingerprint(h) {
+  return JSON.stringify([
+    h.alias,
+    h.hostname,
+    h.port,
+    h.user,
+    h.identity,
+    h.matchHostname !== false,
+  ])
+}
+
+/** 比较保存前后的 Host 列表，找出连接相关字段有变化的别名 */
+function changedAliases(before, after) {
+  const prev = new Map((before || []).map((h) => [(h.alias || '').trim(), connFingerprint(h)]))
+  const out = []
+  for (const h of after || []) {
+    const alias = (h.alias || '').trim()
+    if (!alias) continue
+    if (prev.get(alias) !== connFingerprint(h)) out.push(alias)
+  }
+  return out
+}
+
+async function runPostSaveCheck(aliases) {
+  if (!aliases?.length) return
+  connTests.value = []
+  connTesting.value = true
+  try {
+    for (const alias of aliases) {
+      let item
+      try {
+        const res = await api.testConnection({
+          alias,
+          hostname: '',
+          port: 0,
+          user: '',
+          identity: '',
+          timeoutSecs: 8,
+          verbose: false,
+        })
+        const diag =
+          (res.diagnoses || []).find((d) => d.level === 'error') ||
+          (res.diagnoses || []).find((d) => d.level === 'warn') ||
+          null
+        item = {
+          alias,
+          success: !!res.success,
+          summary: res.summary || (res.success ? '认证成功' : '连接失败'),
+          detail: res.success
+            ? ''
+            : diag
+              ? `${diag.title}${diag.fix ? `：${diag.fix}` : ''}`
+              : '',
+          elapsedMs: res.elapsedMs || 0,
+        }
+      } catch (e) {
+        item = {
+          alias,
+          success: false,
+          summary: e.message || '检测失败',
+          detail: '',
+          elapsedMs: 0,
+        }
+      }
+      connTests.value = [...connTests.value, item]
+    }
+  } finally {
+    connTesting.value = false
   }
 }
 
@@ -457,8 +538,9 @@ function hostPatterns(h) {
 /** 渲染单个 Host 将写入的文本（与后端 render_managed_block 保持一致） */
 function renderPreview(h) {
   const lines = []
-  const note = (h.note || '').trim() || '由墨钥管理'
-  lines.push(`# ─── ${h.alias} · ${note} · 由墨钥管理`)
+  const rawNote = (h.note || '').trim()
+  const note = rawNote && rawNote !== '由墨钥管理' ? rawNote : ''
+  lines.push(note ? `# ─── ${h.alias} · ${note} · 由墨钥管理` : `# ─── ${h.alias} · 由墨钥管理`)
   if (h.matchHostname === false) lines.push('# KeyHub: matchHostname off')
   const patterns = hostPatterns(h)
   lines.push(`Host ${patterns.length ? patterns.join(' ') : h.alias}`)
@@ -485,6 +567,70 @@ const keySelectOptions = computed(() =>
   keyOptions.value.map((k) => ({ value: k.filename, label: `${k.filename} · ${k.algorithm}` }))
 )
 
+/* 当前 Host 所用密钥的状态：口令保护 / 是否已在 ssh-agent */
+const selectedKey = computed(() => {
+  const h = selected.value
+  if (!h) return null
+  const filename = (h.identity || '').trim().split(/[/\\]/).pop()
+  if (!filename) return null
+  return keyOptions.value.find((k) => k.filename === filename) || null
+})
+
+function normalizeFp(fp) {
+  return String(fp || '')
+    .trim()
+    .replace(/^SHA256:/i, '')
+    .replace(/=+$/, '')
+}
+
+const selectedKeyInAgent = computed(() => {
+  const k = selectedKey.value
+  if (!k || !k.fingerprint || !store.env.agentRunning) return false
+  const fp = normalizeFp(k.fingerprint)
+  return (store.env.agentKeys || []).some((item) => normalizeFp(item.fingerprint) === fp)
+})
+
+const cfgAgentBusy = ref(false)
+
+async function startAgentAndAdd() {
+  const k = selectedKey.value
+  if (!k || cfgAgentBusy.value) return
+  cfgAgentBusy.value = true
+  try {
+    await store.refreshAgent()
+    if (!store.env.agentRunning) {
+      const st = await api.agentStart()
+      if (!st?.running) {
+        throw new Error(st?.label || '启动 ssh-agent 失败（Windows 下需要管理员权限）')
+      }
+    }
+    await api.agentAddKey(k.filename, 0)
+    await store.refreshAgent()
+    toast.push(`已把 ${k.filename} 加载到 ssh-agent`, 'success')
+  } catch (e) {
+    toast.push(e.message || '加载到 ssh-agent 失败', 'danger')
+  } finally {
+    cfgAgentBusy.value = false
+  }
+}
+
+/* 推荐连接写法：Git 托管平台给 git@别名:owner/repo.git，普通主机给 ssh 别名 */
+const GIT_HOST_HINTS = ['github', 'gitlab', 'gitee', 'codeberg', 'bitbucket', 'codehub', 'dev.azure', 'azure.com']
+
+function isGitHostingHost(h) {
+  const user = (h.user || '').trim().toLowerCase()
+  const host = (h.hostname || '').trim().toLowerCase()
+  if (user === 'git') return true
+  return GIT_HOST_HINTS.some((kw) => host.includes(kw))
+}
+
+const recommendedConn = computed(() => {
+  const h = selected.value
+  if (!h || !(h.alias || '').trim()) return ''
+  const alias = h.alias.trim()
+  return isGitHostingHost(h) ? `git@${alias}:owner/repo.git` : `ssh ${alias}`
+})
+
 async function loadKeys() {
   try {
     keyOptions.value = (await api.scanKeys()) || []
@@ -494,7 +640,7 @@ async function loadKeys() {
 }
 
 onMounted(async () => {
-  await Promise.allSettled([load(), loadKeys()])
+  await Promise.allSettled([load(), loadKeys(), store.refreshAgent()])
   runValidate()
 })
 </script>
@@ -651,7 +797,7 @@ onMounted(async () => {
                   mono
                   placeholder="github-work"
                   :model-value="selected.alias"
-                  hint="用于 ssh 别名 直接连接，不能含空格"
+                  hint="用于 ssh 别名直接连接，不能含空格；git remote 写原始主机名时，保持下方「同时匹配主机名本身」开启即可"
                   :error="fieldErrorText('alias')"
                   @update:model-value="patchHost('alias', $event)"
                 />
@@ -660,6 +806,7 @@ onMounted(async () => {
                   mono
                   placeholder="github.com 或 192.168.1.10"
                   :model-value="selected.hostname"
+                  :title="selected.hostname"
                   hint="留空则直接用别名作为域名"
                   :error="fieldErrorText('hostname')"
                   @update:model-value="patchHost('hostname', $event)"
@@ -744,6 +891,56 @@ onMounted(async () => {
                 <p class="anx-field__hint">
                   选择已有密钥会自动填写为 <code class="kh-code-inline">~/.ssh/文件名</code>；也可手动输入任意路径
                 </p>
+                <div v-if="selectedKey" class="kh-actions">
+                  <span
+                    class="anx-badge"
+                    :class="selectedKey.hasPassphrase ? 'anx-badge--ok' : 'anx-badge--neutral'"
+                  >
+                    <Icon :name="selectedKey.hasPassphrase ? 'lock' : 'unlock'" :size="12" />
+                    {{ selectedKey.hasPassphrase ? '已设口令' : '无口令' }}
+                  </span>
+                  <span
+                    class="anx-badge"
+                    :class="
+                      selectedKeyInAgent
+                        ? 'anx-badge--ok'
+                        : store.env.agentRunning
+                          ? 'anx-badge--warn'
+                          : 'anx-badge--neutral'
+                    "
+                  >
+                    {{
+                      selectedKeyInAgent
+                        ? '已在 ssh-agent'
+                        : store.env.agentRunning
+                          ? '未加入 ssh-agent'
+                          : 'ssh-agent 未运行'
+                    }}
+                  </span>
+                  <button
+                    v-if="!selectedKeyInAgent"
+                    type="button"
+                    class="anx-btn anx-btn--ghost anx-btn--sm"
+                    :disabled="cfgAgentBusy"
+                    @click="startAgentAndAdd"
+                  >
+                    <span v-if="cfgAgentBusy" class="anx-btn__spinner" />
+                    <Icon v-else name="shield" :size="13" />
+                    {{ store.env.agentRunning ? '加入 ssh-agent' : '启动 agent 并加载' }}
+                  </button>
+                </div>
+              </div>
+
+              <!-- 推荐连接写法 -->
+              <div v-if="selected.alias?.trim()" class="anx-field kh-field">
+                <span class="anx-field__label">推荐连接写法</span>
+                <CodeBox :value="recommendedConn" wrap />
+                <p class="anx-field__hint">
+                  <template v-if="isGitHostingHost(selected)">
+                    在仓库里用这个地址作为 remote 比写原始主机名更稳定；把 <code class="kh-code-inline">owner/repo</code> 换成实际路径
+                  </template>
+                  <template v-else>终端里直接用别名连接，无需写完整主机名与密钥路径</template>
+                </p>
               </div>
 
               <FieldInput
@@ -820,6 +1017,41 @@ onMounted(async () => {
         </div>
 
         <div class="kh-cfg-issues__body">
+          <!-- 保存后连通性检测结果 -->
+          <div v-if="connTests.length || connTesting" class="kh-cfg-conntest">
+            <div class="kh-cfg-conntest__title">
+              <span>保存后连通性检测</span>
+              <span v-if="connTesting" class="kh-fine">检测中…</span>
+              <button
+                v-else
+                type="button"
+                class="kh-linkbtn"
+                @click="connTests = []"
+              >
+                收起
+              </button>
+            </div>
+            <div
+              v-for="t in connTests"
+              :key="t.alias"
+              class="kh-issue"
+              :class="t.success ? 'kh-issue--ok' : 'kh-issue--error'"
+            >
+              <Icon
+                :name="t.success ? 'check' : 'alert-triangle'"
+                :size="15"
+                class="kh-issue__icon"
+              />
+              <div class="kh-grow">
+                <div class="kh-issue__msg">
+                  <span class="kh-issue__host">{{ t.alias }}</span>
+                  {{ t.summary }}
+                </div>
+                <div v-if="!t.success && t.detail" class="kh-issue__hint">{{ t.detail }}</div>
+              </div>
+            </div>
+          </div>
+
           <div v-if="validateError" class="kh-issue kh-issue--warn">
             <Icon name="alert-triangle" :size="15" class="kh-issue__icon" />
             <div class="kh-grow">
@@ -895,6 +1127,12 @@ onMounted(async () => {
           title="无法保存"
           :lines="saveError.split('\n')"
         />
+        <AlertBox
+          v-else-if="warnings.length"
+          tone="warn"
+          :title="`有 ${warnings.length} 条提醒（不阻止保存）`"
+          :lines="warnings.map(issueLabel)"
+        />
         <span v-if="!saveError" class="kh-cf-icon kh-ok-icon"><Icon name="check" :size="20" /></span>
         <p class="anx-t-sm">
           即将写入 <code class="kh-code-inline">~/.ssh/config</code>。
@@ -903,6 +1141,7 @@ onMounted(async () => {
           <li>保存前会自动备份当前文件，可随时回滚</li>
           <li>保存后文件权限会被设为 600（仅属主可读写）</li>
           <li v-if="mode === 'form'">表单模式只重写墨钥托管块，其余内容原样保留</li>
+          <li>保存后会自动对本次改动过的 Host 做一次连通性检测</li>
         </ul>
         <FieldInput
           v-model="saveNote"

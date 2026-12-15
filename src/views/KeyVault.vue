@@ -432,8 +432,17 @@ async function addToAgent(k) {
   if (agentBusy.value) return
   agentBusy.value = true
   try {
+    await store.refreshAgent()
+    // agent 未运行时一并启动再加载，不让用户先跑去别的页面手动启动
+    if (!store.env.agentRunning) {
+      const st = await api.agentStart()
+      if (!st?.running) {
+        throw new Error(st?.label || '启动 ssh-agent 失败（Windows 下需要管理员权限）')
+      }
+      await store.refreshAgent()
+    }
     await api.agentAddKey(k.filename, 0)
-    toast.push(`已把 ${k.filename} 加入 ssh-agent`, 'success')
+    toast.push(`已把 ${k.filename} 加载到 ssh-agent`, 'success')
     await store.refreshAgent()
   } catch (e) {
     toast.push(e.message || '加入 agent 失败', 'danger')
@@ -768,13 +777,13 @@ defineExpose({ load })
                       <button
                         v-else
                         class="anx-btn anx-btn--ghost anx-btn--sm"
-                        title="加入 ssh-agent"
-                        aria-label="加入 ssh-agent"
+                        :title="store.env.agentRunning ? '加入 ssh-agent' : '启动 ssh-agent 并加载此密钥'"
+                        :aria-label="store.env.agentRunning ? '加入 ssh-agent' : '启动 ssh-agent 并加载此密钥'"
                         :disabled="agentBusy"
                         @click="addToAgent(k)"
                       >
                         <Icon name="shield" :size="14" />
-                        加入 agent
+                        {{ store.env.agentRunning ? '加入 agent' : '启动 agent 并加载' }}
                       </button>
                       <button
                         class="anx-iconbtn anx-btn--sm"
@@ -1122,7 +1131,7 @@ defineExpose({ load })
                 @click="addToAgent(current)"
               >
                 <Icon name="shield" :size="14" />
-                加入 ssh-agent
+                {{ store.env.agentRunning ? '加入 ssh-agent' : '启动 agent 并加载' }}
               </button>
               <button
                 v-else

@@ -352,6 +352,16 @@ export function gitClearProjectUser(path) {
   return call('git_clear_project_user', { path })
 }
 
+/** 检查仓库 origin 与 SSH Config 的兼容性 */
+export function gitCheckRemote(path) {
+  return call('git_check_remote', { path })
+}
+
+/** 一键修复：把仓库 origin 的主机名替换为建议的 Host 别名 */
+export function gitFixRemoteAlias(path) {
+  return call('git_fix_remote_alias', { path })
+}
+
 /* ═══════════════════════════════════════════════════════════════
  * 8. 加密备份
  * ═══════════════════════════════════════════════════════════════ */

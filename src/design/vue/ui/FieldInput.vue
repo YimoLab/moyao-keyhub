@@ -22,6 +22,8 @@ const props = withDefaults(
     disabled?: boolean
     inputmode?: 'text' | 'numeric' | 'email' | 'url'
     ariaLabel?: string
+    /** 悬停提示（长内容输入框显示不全时用） */
+    title?: string
   }>(),
   { type: 'text', rows: 3, spellcheck: true, modelValue: '' },
 )
@@ -88,6 +90,7 @@ function onInput(e: Event) {
       :spellcheck="spellcheck"
       :inputmode="inputmode"
       :aria-label="ariaLabel"
+      :title="title"
       :aria-invalid="error ? 'true' : undefined"
       :aria-describedby="hint ? fieldId + '_hint' : undefined"
       @input="onInput"
