@@ -61,8 +61,12 @@
 左侧 Host 列表 + 中部编辑器 + 右侧实时校验，三栏联动。
 
 - **Form / Raw 双模式**：结构化编辑，或直接改全文
+- **同时匹配别名与原始主机名**：每条 Host 可开启（默认开启），clone 下来的仓库用原始主机名也能命中配置
 - **只动自己托管的块**：重写范围限定在 `# ─── KeyHub managed block begin/end ───` 内，块外的注释、缩进、`ProxyJump`、`Match` 原样保留
-- **保存前校验**：Host 重复、端口越界、`IdentityFile` 不存在、行尾注释等问题会指出具体 Host 与改法
+- **保存前校验**：Host 重复、端口越界、`IdentityFile` 不存在、行尾注释、多条配置互相遮蔽等问题会指出具体 Host 与改法
+- **保存后连通检测**：对本次改动过的 Host 自动试连一次，结果直接显示在校验清单
+- **密钥口令与 agent 状态**：显示所用密钥是否设口令、是否已在 ssh-agent，可一键启动 agent 并加载
+- **推荐连接写法**：按主机类型给出 `git@别名:owner/repo.git` 或 `ssh 别名`，可直接复制
 - **自动备份**：每次写入前生成备份，可一键回滚
 
 ### 权限修复
@@ -99,6 +103,7 @@
 - 全局 `user.name` / `user.email` 写入 `~/.gitconfig`，项目身份只写入对应仓库的 `.git/config`
 - 项目以列表保存，可添加多个仓库，逐个查看当前身份、继承状态与仓库根
 - 选择仓库子目录时自动识别到仓库根，并避免重复添加同一仓库
+- **origin 兼容检查**：检查仓库 origin 能否命中当前 SSH Config，不兼容时可一键把 origin 改为使用别名
 - 所有读写都调用系统原生 `git config`，不直接改配置文件，保留用户的 include 与条件包含
 
 ### 设置
@@ -438,7 +443,7 @@ curl -L https://github.com/YimoLab/moyao-keyhub/releases/latest/download/latest.
 #    不能是 untagged-...
 
 # 3. 安装包可下载（HTTP 200）
-curl -IL https://github.com/YimoLab/moyao-keyhub/releases/download/v0.2.18/KeyHub_0.2.18_x64-setup.exe
+curl -IL https://github.com/YimoLab/moyao-keyhub/releases/download/v0.2.19/KeyHub_0.2.19_x64-setup.exe
 
 # 4. latest.json 中的 signature 与 Release 里的 .sig 内容完全一致
 ```
