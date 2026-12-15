@@ -55,7 +55,11 @@ async function load() {
   try {
     const d = await api.readConfig()
     doc.value = d
-    hosts.value = (d.hosts || []).map((h) => ({ ...h, extra: h.extra || [] }))
+    hosts.value = (d.hosts || []).map((h) => ({
+      ...h,
+      extra: h.extra || [],
+      matchHostname: h.matchHostname !== false,
+    }))
     rawText.value = d.raw || ''
     origin.value = {
       hosts: JSON.parse(JSON.stringify(hosts.value)),
@@ -119,6 +123,7 @@ function addHost() {
     id: `new_${Date.now()}`,
     alias,
     hostname: '',
+    matchHostname: true,
     port: 22,
     user: '',
     identity: '',
@@ -424,12 +429,39 @@ function reasonLabel(r) {
   return { save: '保存前', rollback: '回滚前', edit: '编辑' }[r] || r || '备份'
 }
 
+/** 开关是否生效：主机名存在且与别名不同才有意义（与后端 host_match_patterns 一致） */
+function canMatchHostname(h) {
+  const hostname = (h.hostname || '').trim()
+  const alias = (h.alias || '').trim()
+  return !!hostname && hostname.toLowerCase() !== alias.toLowerCase()
+}
+
+/** 该条目在 Host 行上实际声明的匹配模式：别名 → HostName（开关开启）→ 额外 HostAlias */
+function hostPatterns(h) {
+  const patterns = []
+  const alias = (h.alias || '').trim()
+  if (alias) patterns.push(alias)
+  const push = (p) => {
+    const v = (p || '').trim()
+    if (!v || /\s/.test(v)) return
+    if (patterns.some((x) => x.toLowerCase() === v.toLowerCase())) return
+    patterns.push(v)
+  }
+  if (h.matchHostname !== false) push(h.hostname)
+  for (const pair of h.extra || []) {
+    if (pair[0] === 'HostAlias') push(pair[1])
+  }
+  return patterns
+}
+
 /** 渲染单个 Host 将写入的文本（与后端 render_managed_block 保持一致） */
 function renderPreview(h) {
   const lines = []
   const note = (h.note || '').trim() || '由墨钥管理'
   lines.push(`# ─── ${h.alias} · ${note} · 由墨钥管理`)
-  lines.push(`Host ${h.alias}`)
+  if (h.matchHostname === false) lines.push('# KeyHub: matchHostname off')
+  const patterns = hostPatterns(h)
+  lines.push(`Host ${patterns.length ? patterns.join(' ') : h.alias}`)
   if ((h.hostname || '').trim()) lines.push(`    HostName ${h.hostname.trim()}`)
   if (h.port > 0) lines.push(`    Port ${h.port}`)
   if ((h.user || '').trim()) lines.push(`    User ${h.user.trim()}`)
@@ -632,6 +664,30 @@ onMounted(async () => {
                   :error="fieldErrorText('hostname')"
                   @update:model-value="patchHost('hostname', $event)"
                 />
+              </div>
+
+              <div class="kh-set-row">
+                <div class="kh-set-main">
+                  <div class="kh-set-title">同时匹配主机名本身</div>
+                  <div class="kh-set-desc">
+                    <template v-if="!canMatchHostname(selected)">填写与别名不同的主机名后生效</template>
+                    <template v-else>
+                      Host 行同时写入 HostName，用别名或原始主机名（如 clone 下来的仓库地址）都能命中本配置
+                    </template>
+                  </div>
+                </div>
+                <label
+                  class="anx-switch"
+                  :title="canMatchHostname(selected) ? '' : '填写与别名不同的主机名后生效'"
+                >
+                  <input
+                    type="checkbox"
+                    :checked="selected.matchHostname !== false"
+                    :disabled="!canMatchHostname(selected)"
+                    @change="patchHost('matchHostname', $event.target.checked)"
+                  />
+                  <span class="anx-switch__track" />
+                </label>
               </div>
 
               <div class="kh-form-grid">

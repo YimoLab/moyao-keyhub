@@ -135,15 +135,22 @@ struct EffectiveTarget {
     user: String,
 }
 
+/// 条目是否响应给定的 Host 名：
+/// 别名精确匹配，或开启了「同时匹配主机名」且 HostName 本身匹配。
+fn host_matches_name(h: &config::HostEntry, name: &str) -> bool {
+    let name = name.trim();
+    h.alias.trim().eq_ignore_ascii_case(name)
+        || (h.match_hostname
+            && !h.hostname.trim().is_empty()
+            && h.hostname.trim().eq_ignore_ascii_case(name))
+}
+
 fn resolve_target(opts: &TestOpts) -> EffectiveTarget {
     let alias = opts.alias.trim();
     if !alias.is_empty() {
         if let Ok(doc) = config::read_config() {
-            if let Some(h) = doc
-                .hosts
-                .iter()
-                .find(|h| h.alias.trim().eq_ignore_ascii_case(alias))
-            {
+            // 与 OpenSSH 一致：按出现顺序取第一个命中的段。
+            if let Some(h) = doc.hosts.iter().find(|h| host_matches_name(h, alias)) {
                 return EffectiveTarget {
                     // 未配置 HostName 时，OpenSSH 会把别名本身当作域名
                     hostname: if h.hostname.trim().is_empty() {
@@ -1080,5 +1087,26 @@ mod tests {
         // 域名命中 CodeArts，User 虽然填错也仍按 Git 平台诊断
         assert_eq!(classify_remote(&t), RemoteKind::GitHosting);
         assert!(user_looks_like_path(&t.user));
+    }
+
+    /// 开启「同时匹配主机名」后，用原始主机名也能找到对应条目；关闭后不能
+    #[test]
+    fn host_matches_name_respects_match_hostname_switch() {
+        let mut h = config::HostEntry {
+            alias: "FTMS-Huawei".into(),
+            hostname: "codehub.devcloud.cn-north-4.huaweicloud.com".into(),
+            ..Default::default()
+        };
+        assert!(host_matches_name(&h, "FTMS-Huawei"));
+        assert!(host_matches_name(
+            &h,
+            "codehub.devcloud.cn-north-4.huaweicloud.com"
+        ));
+        h.match_hostname = false;
+        assert!(host_matches_name(&h, "FTMS-Huawei"));
+        assert!(!host_matches_name(
+            &h,
+            "codehub.devcloud.cn-north-4.huaweicloud.com"
+        ));
     }
 }

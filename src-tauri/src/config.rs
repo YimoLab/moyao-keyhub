@@ -22,8 +22,16 @@ use crate::time_util;
 const MGR_BEGIN: &str = "# ─── KeyHub managed block begin ───";
 const MGR_END: &str = "# ─── KeyHub managed block end ───";
 
+/// 关闭「同时匹配主机名本身」时写入托管块的标记注释。
+/// 只在托管块内识别，避免误伤用户自己写的同文注释。
+const MATCH_HOSTNAME_OFF_MARK: &str = "# KeyHub: matchHostname off";
+
+fn default_true() -> bool {
+    true
+}
+
 /// 单个 Host 的托管字段
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostEntry {
     /// 唯一 id（前端用，写入时忽略），格式 `h_<timestamp>_<idx>`
@@ -34,6 +42,11 @@ pub struct HostEntry {
     /// HostName，可空
     #[serde(default)]
     pub hostname: String,
+    /// 是否同时匹配 HostName 本身（默认开启）：
+    /// 开启时 Host 行写成 `Host <alias> <hostname>`，别名与原始主机名都能命中本段；
+    /// 关闭时只写 `Host <alias>`，并在托管块里留一行关闭标记以便再次解析时保持关闭。
+    #[serde(default = "default_true")]
+    pub match_hostname: bool,
     /// 端口，0 或空表示未显式配置
     #[serde(default)]
     pub port: u32,
@@ -55,6 +68,24 @@ pub struct HostEntry {
     /// 在原文中的起始行（0 基，仅解析结果有效）
     #[serde(default)]
     pub line: usize,
+}
+
+impl Default for HostEntry {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            alias: String::new(),
+            hostname: String::new(),
+            match_hostname: true,
+            port: 0,
+            user: String::new(),
+            identity: String::new(),
+            note: String::new(),
+            extra: Vec::new(),
+            managed: false,
+            line: 0,
+        }
+    }
 }
 
 /// 解析结果
@@ -181,6 +212,7 @@ pub fn parse_hosts(raw: &str) -> KhResult<(Vec<HostEntry>, Vec<String>)> {
     let mut cur: Option<HostEntry> = None;
     let mut in_managed = false;
     let mut pending_note = String::new();
+    let mut pending_match_off = false;
 
     for (idx, line) in raw.lines().enumerate() {
         let trimmed = line.trim();
@@ -198,6 +230,10 @@ pub fn parse_hosts(raw: &str) -> KhResult<(Vec<HostEntry>, Vec<String>)> {
         // 注释行：托管块内 `# 别名 · 备注 · 由墨钥管理` 作为备注来源
         if trimmed.starts_with('#') {
             if in_managed {
+                if trimmed == MATCH_HOSTNAME_OFF_MARK {
+                    pending_match_off = true;
+                    continue;
+                }
                 if let Some(rest) = trimmed.trim_start_matches('#').trim().strip_prefix("───") {
                     let body = rest.trim().trim_end_matches("───").trim();
                     // 形如 `github-work · 工作账号 · 由墨钥管理`
@@ -218,12 +254,14 @@ pub fn parse_hosts(raw: &str) -> KhResult<(Vec<HostEntry>, Vec<String>)> {
 
         if key.eq_ignore_ascii_case("host") {
             // 落库上一个
-            if let Some(h) = cur.take() {
+            if let Some(mut h) = cur.take() {
+                drop_hostname_from_extra(&mut h);
                 hosts.push(h);
             }
             if value.trim() == "*" {
                 // 通配段：作为全局段处理，不进入 Host 列表
                 cur = None;
+                pending_match_off = false;
                 globals.push(line.to_string());
                 continue;
             }
@@ -234,9 +272,11 @@ pub fn parse_hosts(raw: &str) -> KhResult<(Vec<HostEntry>, Vec<String>)> {
                 extra.push(["HostAlias".into(), a]);
             }
             let note = std::mem::take(&mut pending_note);
+            let match_hostname = !std::mem::take(&mut pending_match_off);
             cur = Some(HostEntry {
                 id: format!("h_{}_{}", idx, hosts.len()),
                 alias,
+                match_hostname,
                 managed: in_managed,
                 note,
                 extra,
@@ -265,11 +305,54 @@ pub fn parse_hosts(raw: &str) -> KhResult<(Vec<HostEntry>, Vec<String>)> {
         }
     }
 
-    if let Some(h) = cur.take() {
+    if let Some(mut h) = cur.take() {
+        drop_hostname_from_extra(&mut h);
         hosts.push(h);
     }
 
     Ok((hosts, globals))
+}
+
+/// Host 行里显式写出的 HostName 模式由「同时匹配主机名」开关统一管理，
+/// 解析收尾时从 extra 的 HostAlias 中移除，避免渲染时重复写出。
+fn drop_hostname_from_extra(h: &mut HostEntry) {
+    let hostname = h.hostname.trim();
+    if !h.match_hostname || hostname.is_empty() {
+        return;
+    }
+    h.extra.retain(|pair| {
+        !(pair[0] == "HostAlias" && pair[1].trim().eq_ignore_ascii_case(hostname))
+    });
+}
+
+/// 该条目在 `Host` 行上实际声明的匹配模式（去重、忽略大小写）。
+///
+/// 顺序：别名 → HostName（开关开启且与别名不同）→ 额外 HostAlias。
+fn host_match_patterns(h: &HostEntry) -> Vec<String> {
+    let mut patterns: Vec<String> = Vec::new();
+    let alias = h.alias.trim();
+    if !alias.is_empty() {
+        patterns.push(alias.to_string());
+    }
+    let mut push = |p: &str| {
+        let p = p.trim();
+        if p.is_empty() || p.contains(char::is_whitespace) {
+            return;
+        }
+        if patterns.iter().any(|x| x.eq_ignore_ascii_case(p)) {
+            return;
+        }
+        patterns.push(p.to_string());
+    };
+    if h.match_hostname {
+        push(&h.hostname);
+    }
+    for pair in &h.extra {
+        if pair[0] == "HostAlias" {
+            push(&pair[1]);
+        }
+    }
+    patterns
 }
 
 /// 拆 `Key Value` / `Key=Value` / `Key = Value`
@@ -300,7 +383,16 @@ pub fn render_managed_block(hosts: &[HostEntry]) -> String {
         } else {
             out.push_str(&format!("# ─── {} · {} · 由墨钥管理\n", h.alias, note));
         }
-        out.push_str(&format!("Host {}\n", h.alias));
+        if !h.match_hostname {
+            out.push_str(MATCH_HOSTNAME_OFF_MARK);
+            out.push('\n');
+        }
+        let patterns = host_match_patterns(h);
+        if patterns.is_empty() {
+            out.push_str(&format!("Host {}\n", h.alias));
+        } else {
+            out.push_str(&format!("Host {}\n", patterns.join(" ")));
+        }
         if !h.hostname.trim().is_empty() {
             out.push_str(&format!("    HostName {}\n", h.hostname.trim()));
         }
@@ -562,6 +654,55 @@ pub fn validate_hosts(hosts: &[HostEntry]) -> Vec<CheckIssue> {
                     hint: "检查路径拼写，或先在密钥库中生成该密钥".into(),
                 });
             }
+        }
+    }
+
+    // 6) 同一匹配模式被多个 Host 段命中：
+    // OpenSSH 只采用第一个匹配的段，被遮蔽条目的密钥/用户会静默失效。
+    // 典型触发场景：同一主机配多把密钥（github-work / github-personal 都 HostName github.com），
+    // 两条都默认开启「同时匹配主机名」时会一起匹配 github.com。
+    let mut pattern_owner: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    for h in hosts {
+        let a = h.alias.trim();
+        if a.is_empty() {
+            continue;
+        }
+        let patterns = host_match_patterns(h);
+        let mut masked: Option<(String, String)> = None;
+        let mut fresh: Vec<String> = Vec::new();
+        for p in patterns {
+            if p.contains('*')
+                || p.contains('?')
+                || p.contains('!')
+                || p.contains(char::is_whitespace)
+            {
+                continue;
+            }
+            let key = p.to_ascii_lowercase();
+            match pattern_owner.get(&key) {
+                Some(first) if !first.eq_ignore_ascii_case(a) => {
+                    if masked.is_none() {
+                        masked = Some((p.clone(), first.clone()));
+                    }
+                }
+                Some(_) => {}
+                None => fresh.push(key),
+            }
+        }
+        for key in fresh {
+            pattern_owner.entry(key).or_insert_with(|| a.to_string());
+        }
+        if let Some((pat, first)) = masked {
+            issues.push(CheckIssue {
+                level: "warn".into(),
+                alias: a.into(),
+                message: format!(
+                    "匹配模式 `{}` 已被先出现的 Host「{}」占用，本条目对该地址不会生效",
+                    pat, first
+                ),
+                hint: "OpenSSH 只采用第一个匹配的 Host 段；同一主机配多把密钥时请关闭其中一条的「同时匹配主机名本身」，或调整条目顺序".into(),
+            });
         }
     }
 
@@ -960,5 +1101,145 @@ mod tests {
         let block = render_managed_block(&hosts);
         assert_eq!(block.matches("IdentitiesOnly").count(), 1, "{block}");
         assert!(block.contains("ForwardAgent yes"), "其它指令必须保留: {block}");
+    }
+
+    /// 默认开启「同时匹配主机名」：Host 行同时写别名与原始主机名，
+    /// 且反复保存解析保持幂等，HostName 不会作为多余模式重复累积。
+    #[test]
+    fn match_hostname_renders_alias_and_hostname_idempotently() {
+        let hosts = vec![HostEntry {
+            alias: "FTMS-Huawei".into(),
+            hostname: "codehub.devcloud.cn-north-4.huaweicloud.com".into(),
+            user: "git".into(),
+            identity: "~/.ssh/MoyaoZGY".into(),
+            ..Default::default()
+        }];
+        assert!(hosts[0].match_hostname);
+        let block = render_managed_block(&hosts);
+        assert!(
+            block.contains("Host FTMS-Huawei codehub.devcloud.cn-north-4.huaweicloud.com\n"),
+            "Host 行应同时匹配别名与原始主机名: {block}"
+        );
+
+        let mut raw = String::new();
+        for round in 0..3 {
+            raw = apply_managed(&raw, &hosts);
+            let (parsed, _) = parse_hosts(&raw).unwrap();
+            assert_eq!(parsed.len(), 1);
+            assert!(parsed[0].match_hostname, "第 {round} 轮开关应保持开启");
+            assert!(
+                parsed[0].extra.iter().all(|p| p[0] != "HostAlias"),
+                "HostName 不应进 extra 的 HostAlias: {:?}",
+                parsed[0].extra
+            );
+        }
+        assert_eq!(
+            raw.matches("codehub.devcloud.cn-north-4.huaweicloud.com").count(),
+            2,
+            "主机名只应出现在 Host 行与 HostName 各一次: {raw}"
+        );
+    }
+
+    /// 关闭开关后保存再解析必须保持关闭（靠托管块内的标记注释持久化）。
+    #[test]
+    fn match_hostname_off_persists_across_roundtrip() {
+        let hosts = vec![HostEntry {
+            alias: "gh".into(),
+            hostname: "github.com".into(),
+            match_hostname: false,
+            ..Default::default()
+        }];
+        let block = render_managed_block(&hosts);
+        assert!(block.contains("# KeyHub: matchHostname off"), "{block}");
+        assert!(block.contains("Host gh\n"), "Host 行只写别名: {block}");
+
+        let raw = apply_managed("", &hosts);
+        let (parsed, _) = parse_hosts(&raw).unwrap();
+        assert!(!parsed[0].match_hostname, "再次解析应保持关闭");
+        assert!(parsed[0].extra.iter().all(|p| p[0] != "HostAlias"));
+        // 再保存一次不应把主机名加回去
+        let raw2 = apply_managed(&raw, &parsed);
+        assert!(raw2.contains("Host gh\n"), "{raw2}");
+        assert!(!raw2.contains("Host gh github.com"), "{raw2}");
+    }
+
+    /// 用户手写的 `Host a b` 且 HostName 为 b 时，b 归开关管理，不会被重复渲染。
+    #[test]
+    fn hostname_pattern_on_host_line_is_absorbed_by_switch() {
+        let raw = "Host ftms codehub.example.com\n    HostName codehub.example.com\n    User git\n";
+        let (parsed, _) = parse_hosts(raw).unwrap();
+        assert_eq!(parsed[0].alias, "ftms");
+        assert!(parsed[0].match_hostname);
+        assert!(
+            parsed[0].extra.iter().all(|p| p[0] != "HostAlias"),
+            "{:?}",
+            parsed[0].extra
+        );
+        let out = apply_managed(raw, &parsed);
+        assert!(out.contains("Host ftms codehub.example.com\n"), "{out}");
+        assert!(!out.contains("Host ftms codehub.example.com codehub.example.com"), "{out}");
+    }
+
+    /// 非 HostName 的额外模式（原样保留）仍随 Host 行写出。
+    #[test]
+    fn extra_host_alias_is_preserved() {
+        let raw = "Host gh gh-alias\n    HostName github.com\n";
+        let (parsed, _) = parse_hosts(raw).unwrap();
+        assert_eq!(parsed[0].extra, vec![["HostAlias".to_string(), "gh-alias".to_string()]]);
+        let out = apply_managed(raw, &parsed);
+        assert!(out.contains("Host gh github.com gh-alias\n"), "{out}");
+    }
+
+    /// 多条 Host 共用同一 HostName 且都开启开关时，后一条会被前一条遮蔽，必须提醒。
+    #[test]
+    fn hostname_collision_warns_masked_entry() {
+        let hosts = vec![
+            HostEntry {
+                alias: "github-work".into(),
+                hostname: "github.com".into(),
+                ..Default::default()
+            },
+            HostEntry {
+                alias: "github-personal".into(),
+                hostname: "github.com".into(),
+                ..Default::default()
+            },
+        ];
+        let issues = validate_hosts(&hosts);
+        let warn = issues
+            .iter()
+            .find(|i| i.level == "warn" && i.alias == "github-personal")
+            .expect("第二条应收到遮蔽提醒");
+        assert!(warn.message.contains("github.com"), "{warn:?}");
+        assert!(warn.message.contains("github-work"), "{warn:?}");
+        assert!(
+            !issues
+                .iter()
+                .any(|i| i.level == "warn" && i.alias == "github-work" && i.message.contains("占用")),
+            "先匹配的条目不报冲突: {issues:?}"
+        );
+    }
+
+    /// 关闭其中一条的开关后不再有匹配冲突。
+    #[test]
+    fn hostname_collision_disappears_when_switch_off() {
+        let hosts = vec![
+            HostEntry {
+                alias: "github-work".into(),
+                hostname: "github.com".into(),
+                ..Default::default()
+            },
+            HostEntry {
+                alias: "github-personal".into(),
+                hostname: "github.com".into(),
+                match_hostname: false,
+                ..Default::default()
+            },
+        ];
+        let issues = validate_hosts(&hosts);
+        assert!(
+            !issues.iter().any(|i| i.message.contains("占用")),
+            "关闭后不应报冲突: {issues:?}"
+        );
     }
 }
