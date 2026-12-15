@@ -148,6 +148,64 @@ async function enableOpenSsh() {
   }
 }
 
+/* ══════ 平台提示 ══════ */
+const platformBusy = ref('')
+
+const platformTips = computed(() => {
+  const p = store.rawEnv.platform
+  // 平台未知时不猜测：猜成 Linux 会把 Windows 用户引向 systemctl
+  if (!p) return null
+  if (p === 'windows') {
+    return {
+      title: 'Windows 相关',
+      items: [
+        { icon: 'shield', text: 'ssh-agent 是系统服务，启用需管理员权限', action: 'start-agent', label: '启动 agent' },
+        { icon: 'folder', text: '密钥位于 %USERPROFILE%\\.ssh', action: null },
+        { icon: 'info', text: 'Windows Terminal 可直接使用 ssh 别名', action: null },
+      ],
+    }
+  }
+  if (p === 'macos') {
+    return {
+      title: 'macOS 相关',
+      items: [
+        { icon: 'shield', text: 'Keychain 可通过 ssh-add --apple-use-keychain 集成', action: null },
+        { icon: 'folder', text: '密钥位于 ~/.ssh', action: null },
+        { icon: 'info', text: '检查「系统设置 → 隐私与安全性 → 完全磁盘访问」', action: null },
+      ],
+    }
+  }
+  return {
+    title: 'Linux 相关',
+    items: [
+      { icon: 'shield', text: '确认 ssh-agent 已随桌面会话启动', action: 'start-agent', label: '启动 agent' },
+      { icon: 'folder', text: '密钥位于 ~/.ssh，权限应为 700/600', action: 'fix-perms', label: '修复权限' },
+      { icon: 'terminal', text: '可用 systemctl status ssh 检查服务端状态', action: null },
+    ],
+  }
+})
+
+async function runPlatformAction(action) {
+  if (platformBusy.value) return
+  platformBusy.value = action
+  try {
+    if (action === 'start-agent') {
+      const st = await api.agentStart()
+      toast.push(st?.running ? 'ssh-agent 已启动' : '启动失败', st?.running ? 'success' : 'danger')
+      await store.refreshAgent()
+    } else if (action === 'fix-perms') {
+      const n = await api.fixAllPermissions()
+      toast.push(`已修复 ${n} 项权限`, 'success')
+      await store.refreshEnv()
+    }
+    await runDetect()
+  } catch (e) {
+    toast.push(e.message || '操作失败', 'danger')
+  } finally {
+    platformBusy.value = ''
+  }
+}
+
 onMounted(runDetect)
 </script>
 
@@ -255,6 +313,30 @@ onMounted(runDetect)
         </div>
       </section>
     </div>
+
+    <!-- 平台专属提示：平台未知时不渲染 -->
+    <section v-if="platformTips" class="anx-panel">
+      <div class="anx-panel__head">
+        <div><h2><Icon name="sliders" :size="15" /> {{ platformTips.title }}</h2></div>
+      </div>
+      <div class="anx-panel__body">
+        <ul class="kh-list">
+          <li v-for="(p, i) in platformTips.items" :key="i" class="kh-list__item kh-platform-item">
+            <Icon :name="p.icon" :size="15" />
+            <span class="kh-grow">{{ p.text }}</span>
+            <button
+              v-if="p.action"
+              class="anx-btn anx-btn--ghost anx-btn--sm"
+              :disabled="!!platformBusy"
+              @click="runPlatformAction(p.action)"
+            >
+              <span v-if="platformBusy === p.action" class="anx-btn__spinner" />
+              {{ p.label }}
+            </button>
+          </li>
+        </ul>
+      </div>
+    </section>
 
     <!-- 安装指引 -->
     <section v-if="showGuide && guide" class="anx-panel">

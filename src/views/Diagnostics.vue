@@ -8,7 +8,7 @@
  *   - 终端输出（恒深底，模拟真实 ssh 输出）
  *   - 结果卡：耗时、退出码、远端标识
  *   - 智能诊断：把 ssh 报错翻译成可执行建议，附动作按钮
- *   - 平台专属入口 + 测试历史
+ *   - 测试历史
  *
  * 红线：只有用户点击「开始测试」才会发起网络连接，且会在按钮上明确提示。
  */
@@ -297,7 +297,10 @@ async function removeKnownHost() {
   removingKh.value = true
   try {
     const n = await api.removeKnownHost(khHost.value)
-    toast.push(`已移除 ${n} 条 known_hosts 记录`, 'success')
+    toast.push(
+      n > 0 ? `已移除 ${n} 条 known_hosts 记录` : '没有找到可移除的记录（可能以哈希形式存储）',
+      n > 0 ? 'success' : 'warn',
+    )
     khOpen.value = false
   } catch (e) {
     toast.push(e.message || '移除失败', 'danger')
@@ -340,41 +343,6 @@ async function clearHistory() {
     toast.push(e.message || '清空失败', 'danger')
   }
 }
-
-/* ══════ 平台专属入口 ══════ */
-const platformTips = computed(() => {
-  const p = store.rawEnv.platform
-  // 平台未知时不猜测：猜成 Linux 会把 Windows 用户引向 systemctl
-  if (!p) return null
-  if (p === 'windows') {
-    return {
-      title: 'Windows 相关',
-      items: [
-        { icon: 'shield', text: 'ssh-agent 是系统服务，启用需管理员权限', action: 'start-agent', label: '启动 agent' },
-        { icon: 'folder', text: '密钥位于 %USERPROFILE%\\.ssh', action: null },
-        { icon: 'info', text: 'Windows Terminal 可直接使用 ssh 别名', action: null },
-      ],
-    }
-  }
-  if (p === 'macos') {
-    return {
-      title: 'macOS 相关',
-      items: [
-        { icon: 'shield', text: 'Keychain 可通过 ssh-add --apple-use-keychain 集成', action: null },
-        { icon: 'folder', text: '密钥位于 ~/.ssh', action: null },
-        { icon: 'info', text: '检查「系统设置 → 隐私与安全性 → 完全磁盘访问」', action: null },
-      ],
-    }
-  }
-  return {
-    title: 'Linux 相关',
-    items: [
-      { icon: 'shield', text: '确认 ssh-agent 已随桌面会话启动', action: 'start-agent', label: '启动 agent' },
-      { icon: 'folder', text: '密钥位于 ~/.ssh，权限应为 700/600', action: 'fix-perms', label: '修复权限' },
-      { icon: 'terminal', text: '可用 systemctl status ssh 检查服务端状态', action: null },
-    ],
-  }
-})
 
 /* 便捷动作 */
 function quickAlias(alias) {
@@ -669,24 +637,6 @@ onMounted(async () => {
                     {{ actionLabel(d.action) }}
                   </button>
                 </div>
-              </li>
-            </ul>
-          </div>
-        </section>
-
-        <!-- 平台专属入口：平台未知时不渲染 -->
-        <section v-if="platformTips" class="anx-panel">
-          <div class="anx-panel__head">
-            <div><h2><Icon name="sliders" :size="15" /> {{ platformTips.title }}</h2></div>
-          </div>
-          <div class="anx-panel__body">
-            <ul class="kh-list">
-              <li v-for="(p, i) in platformTips.items" :key="i" class="kh-list__item kh-platform-item">
-                <Icon :name="p.icon" :size="15" />
-                <span class="kh-grow">{{ p.text }}</span>
-                <button v-if="p.action" class="anx-btn anx-btn--ghost anx-btn--sm" @click="runAction(p.action)">
-                  {{ p.label }}
-                </button>
               </li>
             </ul>
           </div>

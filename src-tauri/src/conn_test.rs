@@ -881,6 +881,27 @@ pub fn ssh_available() -> bool {
     env::find_ssh().is_some()
 }
 
+/// 判断 known_hosts 行的主机字段是否匹配目标主机。
+/// 支持逗号分隔多模式与 `[host]:port`（任意端口）写法，忽略大小写。
+fn known_hosts_host_field_matches(field: &str, host: &str) -> bool {
+    let host = host.trim().to_ascii_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    field.split(',').any(|raw| {
+        let part = raw.trim().to_ascii_lowercase();
+        if part == host {
+            return true;
+        }
+        if let Some(rest) = part.strip_prefix('[') {
+            if let Some((h, _port)) = rest.split_once("]:") {
+                return h == host;
+            }
+        }
+        false
+    })
+}
+
 /// 读取 known_hosts 中与某主机相关的行（诊断用，只保留主机名与算法，不泄漏密钥）
 pub fn known_hosts_entries(host: &str) -> Vec<String> {
     let Ok(dir) = paths::ssh_dir() else {
@@ -894,7 +915,12 @@ pub fn known_hosts_entries(host: &str) -> Vec<String> {
         return Vec::new();
     }
     txt.lines()
-        .filter(|l| l.contains(h))
+        .filter(|l| {
+            l.split_whitespace()
+                .next()
+                .map(|first| known_hosts_host_field_matches(first, h))
+                .unwrap_or(false)
+        })
         .map(|l| {
             let mut it = l.split_whitespace();
             let first = it.next().unwrap_or("");
@@ -929,12 +955,7 @@ pub fn remove_known_host(host: &str) -> KhResult<usize> {
         let hit = line
             .split_whitespace()
             .next()
-            .map(|first| {
-                first == h
-                    || first
-                        .split(',')
-                        .any(|part| part == h || part == &format!("[{}]:22", h))
-            })
+            .map(|first| known_hosts_host_field_matches(first, h))
             .unwrap_or(false);
         if hit {
             removed += 1;
@@ -1108,6 +1129,32 @@ mod tests {
         assert!(!host_matches_name(
             &h,
             "codehub.devcloud.cn-north-4.huaweicloud.com"
+        ));
+    }
+
+    /// known_hosts 里带非默认端口的 `[host]:port` 与多模式行都要能匹配并移除
+    #[test]
+    fn known_hosts_host_field_matches_patterns() {
+        assert!(known_hosts_host_field_matches("gitlab.zyys.tech", "gitlab.zyys.tech"));
+        assert!(known_hosts_host_field_matches(
+            "[gitlab.zyys.tech]:32222",
+            "gitlab.zyys.tech"
+        ));
+        assert!(known_hosts_host_field_matches(
+            "[gitlab.zyys.tech]:22",
+            "GITLAB.ZYYS.TECH"
+        ));
+        assert!(known_hosts_host_field_matches(
+            "other.example,gitlab.zyys.tech",
+            "gitlab.zyys.tech"
+        ));
+        assert!(!known_hosts_host_field_matches(
+            "[gitlab.zyys.tech]:32222",
+            "gitlab"
+        ));
+        assert!(!known_hosts_host_field_matches(
+            "gitlab.zyys.tech.evil.example",
+            "gitlab.zyys.tech"
         ));
     }
 }
