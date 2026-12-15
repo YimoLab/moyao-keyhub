@@ -44,7 +44,7 @@
 - 检测系统 OpenSSH（`ssh` / `ssh-keygen` / `ssh-add`）与 Git 的可用性和版本
 - 检查 `~/.ssh` 目录及敏感文件权限（Unix `700/600`，Windows owner-only ACL）
 - Windows 支持一键启用系统 OpenSSH 组件，首次启动进入引导向导
-- 独立的「环境自检」页面可随时重新体检
+- 独立的「环境自检」页面可随时重新体检，并附带平台相关提示（ssh-agent 服务说明、密钥位置等）与就地启动 agent / 修复权限入口
 
 ### 密钥库
 
@@ -443,7 +443,7 @@ curl -L https://github.com/YimoLab/moyao-keyhub/releases/latest/download/latest.
 #    不能是 untagged-...
 
 # 3. 安装包可下载（HTTP 200）
-curl -IL https://github.com/YimoLab/moyao-keyhub/releases/download/v0.2.19/KeyHub_0.2.19_x64-setup.exe
+curl -IL https://github.com/YimoLab/moyao-keyhub/releases/download/v0.2.20/KeyHub_0.2.20_x64-setup.exe
 
 # 4. latest.json 中的 signature 与 Release 里的 .sig 内容完全一致
 ```
