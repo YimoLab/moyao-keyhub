@@ -443,7 +443,7 @@ curl -L https://github.com/YimoLab/moyao-keyhub/releases/latest/download/latest.
 #    不能是 untagged-...
 
 # 3. 安装包可下载（HTTP 200）
-curl -IL https://github.com/YimoLab/moyao-keyhub/releases/download/v0.2.20/KeyHub_0.2.20_x64-setup.exe
+curl -IL https://github.com/YimoLab/moyao-keyhub/releases/download/v0.2.21/KeyHub_0.2.21_x64-setup.exe
 
 # 4. latest.json 中的 signature 与 Release 里的 .sig 内容完全一致
 ```
