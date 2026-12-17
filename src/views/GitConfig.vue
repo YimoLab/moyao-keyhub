@@ -203,8 +203,10 @@ async function addProject(path) {
     toast('该目录已在列表中', 'info')
     return
   }
-  const item = { path, name: baseName(path), info: null, remote: null, error: '', loading: true }
-  projects.value.push(item)
+  projects.value.push({ path, name: baseName(path), info: null, remote: null, error: '', loading: true })
+  // push 进去的是原始对象；必须从数组读回响应式代理，
+  // 否则 refreshProject 里对 loading / info 的修改不会触发视图更新。
+  const item = projects.value[projects.value.length - 1]
   selectedPath.value = path
   saveProjectPaths()
   saveSelectedPath(path)
