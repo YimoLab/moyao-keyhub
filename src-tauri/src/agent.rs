@@ -531,6 +531,166 @@ pub fn remove_key(filename: &str) -> KhResult<AgentStatus> {
     Ok(status())
 }
 
+/// 尽力从 ssh-agent 移除与某个密钥文件匹配的身份（不写审计、不抛错）。
+/// 建议传 `.pub` 路径：ssh-add -d 读取公钥即可匹配，带口令私钥也不会触发口令询问。
+/// 返回是否确实移除了一个身份（未加载 / agent 未运行时返回 false）。
+pub fn remove_identity_file_best_effort(path: &std::path::Path) -> bool {
+    let Some(ssh_add) = env::find_ssh_add() else {
+        return false;
+    };
+    match run_capture(&ssh_add, &["-d", &path.to_string_lossy()]) {
+        Ok((0, _, _)) => true,
+        _ => false,
+    }
+}
+
+/// 去掉指纹的 `SHA256:` 前缀与末尾 `=` 填充，便于比较
+fn normalize_fp(fp: &str) -> String {
+    let s = fp.trim();
+    let s = match s.get(..7) {
+        Some(prefix) if prefix.eq_ignore_ascii_case("SHA256:") => &s[7..],
+        _ => s,
+    };
+    s.trim_end_matches('=').to_string()
+}
+
+/// 仅含公钥的临时文件（非私钥），离开作用域立即删除
+struct TempPubFile(std::path::PathBuf);
+
+impl Drop for TempPubFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn write_temp_pub(content: &str, label: &str) -> KhResult<TempPubFile> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let path = std::env::temp_dir().join(format!(
+        "keyhub-agent-{}-{}-{}.pub",
+        label,
+        std::process::id(),
+        nanos
+    ));
+    std::fs::write(&path, content)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(TempPubFile(path))
+}
+
+/// 按指纹从 agent 移除身份。
+///
+/// 支持移除「不对应 ~/.ssh 中任何密钥」的外部 / 已删除密钥残留：
+/// 通过 `ssh-add -L` 找到对应公钥行，写入仅含公钥的临时文件交给
+/// `ssh-add -d`，随后立即删除临时文件。私钥始终不离开 agent / 原文件。
+pub fn remove_by_fingerprint(fingerprint: &str) -> KhResult<AgentStatus> {
+    let want = normalize_fp(fingerprint);
+    if want.is_empty() || fingerprint.len() > 256 {
+        return Err(KhError::InvalidInput("密钥指纹不合法".into()));
+    }
+    let ssh_add = env::find_ssh_add()
+        .ok_or_else(|| KhError::SshMissing("未找到 ssh-add".into()))?;
+    let keygen = env::find_ssh_keygen()
+        .ok_or_else(|| KhError::SshMissing("未找到 ssh-keygen，无法识别密钥指纹".into()))?;
+
+    let (code, stdout, stderr) = run_capture(&ssh_add, &["-L"])?;
+    if code == 1 {
+        return Err(KhError::NotFound("ssh-agent 中没有已加载的密钥".into()));
+    }
+    if code != 0 {
+        let msg = stderr.trim();
+        let not_running = msg.contains("Could not open a connection")
+            || msg.contains("connection to your authentication agent")
+            || msg.contains("error connecting to agent");
+        return Err(KhError::CommandFailed(if not_running {
+            "ssh-agent 未运行，请先启动 agent".into()
+        } else if msg.is_empty() {
+            format!("ssh-add -L 退出码 {}", code)
+        } else {
+            msg.to_string()
+        }));
+    }
+
+    let lines: Vec<&str> = stdout
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if lines.is_empty() {
+        return Err(KhError::NotFound("ssh-agent 中没有已加载的密钥".into()));
+    }
+
+    // 公钥列表（非私钥）临时落盘以便 ssh-keygen 计算指纹
+    let list_file = write_temp_pub(&format!("{}\n", lines.join("\n")), "list")?;
+    let list_path = list_file.0.to_string_lossy().to_string();
+    let (kc, kout, kerr) = run_capture(&keygen, &["-lf", &list_path])?;
+    if kc != 0 {
+        return Err(KhError::CommandFailed(if kerr.trim().is_empty() {
+            format!("ssh-keygen -lf 退出码 {}", kc)
+        } else {
+            format!("无法计算指纹：{}", kerr.trim())
+        }));
+    }
+    let fps: Vec<String> = kout
+        .lines()
+        .filter_map(|l| l.split_whitespace().nth(1).map(|s| s.to_string()))
+        .collect();
+    let Some(idx) = fps.iter().position(|fp| normalize_fp(fp) == want) else {
+        return Err(KhError::NotFound(
+            "ssh-agent 中未找到该指纹对应的密钥（可能已被移除）".into(),
+        ));
+    };
+    let Some(target_line) = lines.get(idx) else {
+        return Err(KhError::NotFound("无法定位该指纹对应的公钥".into()));
+    };
+
+    let target_file = write_temp_pub(&format!("{}\n", target_line), "target")?;
+    let target_path = target_file.0.to_string_lossy().to_string();
+    let (rc, _o, rerr) = run_capture(&ssh_add, &["-d", &target_path])?;
+    // 先清理临时文件再返回（target_file/list_file 也会在 Drop 时清理）
+    drop(target_file);
+    drop(list_file);
+
+    if rc != 0 {
+        let msg = rerr.trim();
+        let friendly = if msg.contains("Could not open a connection")
+            || msg.contains("connection to your authentication agent")
+        {
+            "ssh-agent 未运行，请先启动 agent".to_string()
+        } else if msg.is_empty() {
+            format!("ssh-add -d 退出码 {}", rc)
+        } else if msg.contains("not found") || msg.contains("Not found") {
+            "ssh-agent 中未找到该密钥（可能已被移除）".to_string()
+        } else {
+            msg.to_string()
+        };
+        crate::audit::log(
+            crate::audit::CAT_AGENT,
+            "agent.remove",
+            &format!("从 ssh-agent 移除指纹 {} 的密钥失败", fingerprint),
+            "fail",
+            fingerprint,
+            &friendly,
+        );
+        return Err(KhError::CommandFailed(friendly));
+    }
+
+    crate::audit::log(
+        crate::audit::CAT_AGENT,
+        "agent.remove",
+        &format!("从 ssh-agent 移除指纹 {} 的密钥", fingerprint),
+        "ok",
+        fingerprint,
+        "",
+    );
+    Ok(status())
+}
+
 /// 清空 agent 中全部密钥
 pub fn remove_all() -> KhResult<AgentStatus> {
     let ssh_add = env::find_ssh_add()

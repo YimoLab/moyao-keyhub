@@ -263,6 +263,41 @@ async function runCheckAction(action) {
 /* ══════════════════ ssh-agent ══════════════════ */
 const agentBusy = ref('')
 
+function normalizeFp(fp) {
+  return String(fp || '')
+    .trim()
+    .replace(/^SHA256:/i, '')
+    .replace(/=+$/, '')
+}
+
+/** agent 中的身份按指纹与密钥库关联；匹配不到的是外部加载或已删除密钥的残留 */
+const agentKeyRows = computed(() => {
+  const byFp = new Map()
+  for (const k of keys.value) {
+    if (k.fingerprint) byFp.set(normalizeFp(k.fingerprint), k)
+  }
+  return (agent.value?.keys || []).map((item) => {
+    const vaultKey = byFp.get(normalizeFp(item.fingerprint)) || null
+    return { ...item, vaultKey, external: !vaultKey }
+  })
+})
+
+const externalAgentCount = computed(() => agentKeyRows.value.filter((r) => r.external).length)
+
+async function agentRemoveByFingerprint(k) {
+  if (agentBusy.value) return
+  agentBusy.value = 'fp:' + k.fingerprint
+  try {
+    await api.agentRemoveByFingerprint(k.fingerprint)
+    toast.push(`已从 ssh-agent 移除 ${k.vaultKey?.filename || k.fingerprint}`, 'success')
+    await loadAgent()
+  } catch (e) {
+    toast.push(e.message || '移除失败', 'danger')
+  } finally {
+    agentBusy.value = ''
+  }
+}
+
 async function loadAgent() {
   try {
     agent.value = await api.agentStatus()
@@ -771,13 +806,39 @@ onMounted(async () => {
             </button>
           </div>
           <ul class="kh-list">
-            <li v-for="(k, i) in agent.keys" :key="i" class="kh-list__item kh-agent__key">
+            <li
+              v-for="(k, i) in agentKeyRows"
+              :key="k.fingerprint || i"
+              class="kh-list__item kh-agent__key"
+            >
               <Icon name="key" :size="14" />
               <code class="kh-agent__fp">{{ k.fingerprint }}</code>
-              <span class="anx-t-xs anx-t-muted kh-grow">{{ k.comment }}</span>
+              <span class="anx-t-xs anx-t-muted kh-grow" :title="k.comment">
+                {{ k.vaultKey ? k.vaultKey.filename : k.comment || '未知来源' }}
+              </span>
+              <span
+                v-if="k.external"
+                class="anx-badge anx-badge--warn"
+                title="不对应 ~/.ssh 中的任何密钥：可能由外部 ssh-add 加载，或原密钥已删除"
+              >
+                不在密钥库
+              </span>
               <span class="anx-tag">{{ k.algorithm || 'SSH' }}</span>
+              <button
+                class="anx-btn anx-btn--ghost anx-btn--sm"
+                :disabled="!!agentBusy"
+                :title="k.external ? '从 ssh-agent 移除此外部身份' : '从 ssh-agent 移除'"
+                @click="agentRemoveByFingerprint(k)"
+              >
+                <span v-if="agentBusy === 'fp:' + k.fingerprint" class="anx-btn__spinner" />
+                <Icon v-else name="minus" :size="12" />
+                移除
+              </button>
             </li>
           </ul>
+          <p v-if="externalAgentCount" class="anx-t-xs anx-t-muted">
+            有 {{ externalAgentCount }} 个身份不在密钥库中（可能由外部 ssh-add 加载，或原密钥已被删除），可单独移除。
+          </p>
         </div>
 
         <!-- 未加载：给出可加入的密钥 -->

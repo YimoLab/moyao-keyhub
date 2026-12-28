@@ -528,6 +528,26 @@ pub fn delete_key(filename: &str) -> KhResult<Vec<String>> {
     let pub_path = dir.join(format!("{filename}.pub"));
     let mut removed = Vec::new();
 
+    // 若该密钥已加载到 ssh-agent，一并移除，避免删除后 agent 中残留失效身份。
+    // 优先用 .pub 匹配：即使私钥带口令也不会触发口令询问。
+    if priv_path.is_file() || pub_path.is_file() {
+        let target = if pub_path.is_file() {
+            pub_path.as_path()
+        } else {
+            priv_path.as_path()
+        };
+        if crate::agent::remove_identity_file_best_effort(target) {
+            crate::audit::log(
+                crate::audit::CAT_AGENT,
+                "agent.remove",
+                &format!("随密钥删除从 ssh-agent 移除 {}", filename),
+                "ok",
+                filename,
+                "",
+            );
+        }
+    }
+
     if priv_path.is_file() {
         std::fs::remove_file(&priv_path)?;
         removed.push(filename.to_string());

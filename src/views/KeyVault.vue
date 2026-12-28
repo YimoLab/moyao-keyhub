@@ -547,6 +547,7 @@ async function doDelete() {
     await load()
     await loadReferenced()
     await store.refreshEnv()
+    await store.refreshAgent()
   } catch (e) {
     toast.push(e.message || '删除失败', 'danger')
   }
@@ -1231,6 +1232,7 @@ defineExpose({ load })
         <p class="anx-t-xs anx-t-muted">
           如果该私钥已在服务器上注册，删除本地文件不会自动撤销服务器授权，
           请记得同时从远程 <code class="kh-code-inline">authorized_keys</code> 中移除对应公钥。
+          如果该密钥已加载到 <code class="kh-code-inline">ssh-agent</code>，会同时从 agent 中移除。
         </p>
         <FieldInput
           v-if="store.rawPrefs.confirmDeleteTyped"

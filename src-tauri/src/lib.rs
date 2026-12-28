@@ -528,6 +528,12 @@ fn agent_remove_key(filename: String) -> KhResult<AgentStatus> {
     agent::remove_key(&filename)
 }
 
+/// 按指纹从 agent 移除身份（支持不在 ~/.ssh 中的外部 / 已删除密钥残留）
+#[tauri::command(async)]
+fn agent_remove_by_fingerprint(fingerprint: String) -> KhResult<AgentStatus> {
+    agent::remove_by_fingerprint(&fingerprint)
+}
+
 /// 清空 agent
 #[tauri::command]
 fn agent_remove_all() -> KhResult<AgentStatus> {
@@ -936,6 +942,7 @@ pub fn run() {
             agent_stop,
             agent_add_key,
             agent_remove_key,
+            agent_remove_by_fingerprint,
             agent_remove_all,
             agent_set_autostart,
             agent_preview_cmd,

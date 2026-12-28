@@ -294,6 +294,11 @@ export function agentRemoveKey(filename) {
   return call('agent_remove_key', { filename })
 }
 
+/** 按指纹从 agent 移除身份（可移除不对应 ~/.ssh 密钥的外部 / 已删除残留） */
+export function agentRemoveByFingerprint(fingerprint) {
+  return call('agent_remove_by_fingerprint', { fingerprint })
+}
+
 export function agentRemoveAll() {
   return call('agent_remove_all')
 }
