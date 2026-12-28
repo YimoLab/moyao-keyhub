@@ -9,7 +9,9 @@
 //! 安全说明：本模块不接触私钥明文，只把文件路径交给系统 ssh-add，
 //! 由 OpenSSH 自己解密并托管到内存。
 
+use std::io::Read;
 use std::process::Stdio;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -334,19 +336,75 @@ pub fn stop_agent() -> KhResult<AgentStatus> {
 /// 把密钥加入 agent。
 ///
 /// `lifetime` 为 0 表示不过期。
-/// 注意：若密钥带口令，ssh-add 会需要口令输入。
-/// 出于「不把口令落到命令行/日志」的安全考虑，
-/// 这里仅在无口令时自动加入，带口令时返回明确错误引导用户处理。
-pub fn add_key(filename: &str, lifetime: u32) -> KhResult<AgentStatus> {
+///
+/// 安全说明：
+/// - 口令只通过环境变量传给「墨钥自身作为 SSH_ASKPASS 助手」的子进程，
+///   不进入命令行参数、审计日志或磁盘；本函数也不记录、不回显口令。
+/// - 带口令的密钥先用 `ssh-keygen -y` 校验口令（错误口令时快速失败），
+///   再做 `ssh-add`，避免 ssh-add 在错误口令下反复调用 askpass 卡死。
+pub fn add_key(filename: &str, lifetime: u32, passphrase: Option<&str>) -> KhResult<AgentStatus> {
     let (path, meta) = resolve_key(filename)?;
 
-    if meta.has_passphrase {
-        return Err(KhError::InvalidInput(format!(
-            "密钥 {} 带口令保护。为避免口令出现在命令参数或日志中，墨钥不会代为输入口令；\
-             请在系统终端手动执行 ssh-add 完成加载。",
-            filename
-        )));
-    }
+    let pass = if meta.has_passphrase {
+        let p = passphrase.unwrap_or("");
+        if p.is_empty() {
+            return Err(KhError::InvalidInput(format!(
+                "密钥 {} 带口令保护，请输入密钥口令后再加入 ssh-agent。",
+                filename
+            )));
+        }
+        if p.contains('\r') || p.contains('\n') || p.contains('\0') {
+            return Err(KhError::InvalidInput(
+                "口令不能包含换行符或空字符".into(),
+            ));
+        }
+        Some(p)
+    } else {
+        None
+    };
+
+    let ask_env = match pass {
+        Some(p) => {
+            let keygen = env::find_ssh_keygen()
+                .ok_or_else(|| KhError::SshMissing("未找到 ssh-keygen，无法校验密钥口令".into()))?;
+            let askpass = build_askpass_env(p)?;
+
+            // 预校验口令：错误口令时 ssh-keygen 会立即失败（ssh-add 则会无限重试）
+            let path_s = path.to_string_lossy().to_string();
+            let v = run_capture_env(
+                &keygen,
+                &["-y", "-f", &path_s],
+                &askpass,
+                Duration::from_secs(15),
+            )?;
+            if v.timed_out {
+                return Err(KhError::CommandFailed(
+                    "校验密钥口令超时，ssh-keygen 未响应".into(),
+                ));
+            }
+            if v.code != 0 {
+                let raw = v.stderr.trim();
+                let friendly = if is_passphrase_error(raw) {
+                    "口令不正确，请重新输入".to_string()
+                } else if raw.is_empty() {
+                    format!("无法验证密钥口令（ssh-keygen 退出码 {}）", v.code)
+                } else {
+                    format!("无法验证密钥口令：{}", raw)
+                };
+                crate::audit::log(
+                    crate::audit::CAT_AGENT,
+                    "agent.add",
+                    &format!("加入 agent 失败：{}", filename),
+                    "fail",
+                    filename,
+                    &friendly,
+                );
+                return Err(KhError::InvalidInput(friendly));
+            }
+            Some(askpass)
+        }
+        None => None,
+    };
 
     let ssh_add = env::find_ssh_add()
         .ok_or_else(|| KhError::SshMissing("未找到 ssh-add".into()))?;
@@ -359,23 +417,34 @@ pub fn add_key(filename: &str, lifetime: u32) -> KhResult<AgentStatus> {
     args.push(path.to_string_lossy().to_string());
 
     let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    let (code, _stdout, stderr) = run_capture(&ssh_add, &arg_refs)?;
+    let envs: &[(String, String)] = match &ask_env {
+        Some(v) => v,
+        None => &[],
+    };
+    let out = run_capture_env(&ssh_add, &arg_refs, envs, Duration::from_secs(20))?;
+    let (code, stderr) = (out.code, out.stderr);
 
-    if code != 0 {
-        let msg = stderr.trim().to_string();
+    if out.timed_out {
         crate::audit::log(
             crate::audit::CAT_AGENT,
             "agent.add",
-            &format!("加入 agent 失败：{}", filename),
+            &format!("加入 agent 超时：{}", filename),
             "fail",
             filename,
-            &msg,
+            "ssh-add 超时",
         );
-        // 常见错误翻译
+        return Err(KhError::CommandFailed(
+            "ssh-add 等待口令超时，已终止；请确认口令后重试".into(),
+        ));
+    }
+
+    if code != 0 {
+        let msg = stderr.trim().to_string();
+        // 常见错误翻译（不要把原始 stderr 里的任何内容当成口令回显）
         let friendly = if msg.contains("Could not open a connection") {
             "ssh-agent 未运行，请先启动 agent".to_string()
-        } else if msg.contains("Bad passphrase") {
-            "口令错误或密钥需要口令，请手动用 ssh-add 加载".to_string()
+        } else if is_passphrase_error(&msg) {
+            "口令不正确，请重新输入".to_string()
         } else if msg.contains("Permission denied") {
             "私钥权限过宽，请先修复权限".to_string()
         } else if msg.is_empty() {
@@ -383,7 +452,15 @@ pub fn add_key(filename: &str, lifetime: u32) -> KhResult<AgentStatus> {
         } else {
             msg
         };
-        return Err(KhError::CommandFailed(friendly));
+        crate::audit::log(
+            crate::audit::CAT_AGENT,
+            "agent.add",
+            &format!("加入 agent 失败：{}", filename),
+            "fail",
+            filename,
+            &friendly,
+        );
+        return Err(KhError::InvalidInput(friendly));
     }
 
     crate::audit::log(
@@ -395,6 +472,37 @@ pub fn add_key(filename: &str, lifetime: u32) -> KhResult<AgentStatus> {
         "",
     );
     Ok(status())
+}
+
+/// 判断 OpenSSH 输出是否属于口令错误
+fn is_passphrase_error(msg: &str) -> bool {
+    let low = msg.to_lowercase();
+    low.contains("incorrect passphrase")
+        || low.contains("bad passphrase")
+        || low.contains("wrong passphrase")
+        || low.contains("error in libcrypto")
+        || low.contains("failed to decrypt")
+}
+
+/// 构造 SSH_ASKPASS 环境：让 OpenSSH 把口令询问交给当前可执行文件的辅助模式。
+/// 口令只存在于子进程环境变量中，不进入命令行参数。
+fn build_askpass_env(passphrase: &str) -> KhResult<Vec<(String, String)>> {
+    let exe = std::env::current_exe()
+        .map_err(|e| KhError::CommandFailed(format!("无法定位墨钥可执行文件：{}", e)))?;
+    let exe = exe.to_string_lossy().to_string();
+    let mut envs = vec![
+        ("SSH_ASKPASS".into(), exe),
+        ("SSH_ASKPASS_REQUIRE".into(), "force".into()),
+        ("KEYHUB_ASKPASS_MODE".into(), "1".into()),
+        ("KEYHUB_ASKPASS_VALUE".into(), passphrase.to_string()),
+    ];
+    // 旧版 OpenSSH（< 8.4，如 macOS 11 及更早）不识别 SSH_ASKPASS_REQUIRE，
+    // 需要 DISPLAY 非空才会走 askpass；补一个占位值，helper 本身不使用它。
+    #[cfg(not(windows))]
+    if std::env::var_os("DISPLAY").is_none() {
+        envs.push(("DISPLAY".into(), ":0".into()));
+    }
+    Ok(envs)
 }
 
 /// 从 agent 移除密钥（按文件路径匹配）
@@ -546,19 +654,96 @@ pub fn set_autostart(enabled: bool) -> KhResult<AgentStatus> {
 
 /// 执行命令并捕获输出，返回 (退出码, stdout, stderr)
 fn run_capture(exe: &std::path::Path, args: &[&str]) -> KhResult<(i32, String, String)> {
+    let out = run_capture_env(exe, args, &[], Duration::from_secs(30))?;
+    if out.timed_out {
+        return Err(KhError::CommandFailed(format!("执行 {} 超时", exe.display())));
+    }
+    Ok((out.code, out.stdout, out.stderr))
+}
+
+struct CmdOutput {
+    code: i32,
+    stdout: String,
+    stderr: String,
+    timed_out: bool,
+}
+
+/// 执行命令并捕获输出，支持附加环境变量与超时终止。
+/// 子进程的 stdout/stderr 由独立线程读取，避免管道写满导致死锁；
+/// 超时后 kill 子进程并回收，防止错误口令下 ssh-add 反复询问造成卡死。
+fn run_capture_env(
+    exe: &std::path::Path,
+    args: &[&str],
+    envs: &[(String, String)],
+    timeout: Duration,
+) -> KhResult<CmdOutput> {
     let mut cmd = crate::perms::hidden_command(&exe.to_string_lossy());
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let out = cmd
-        .output()
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    let mut child = cmd
+        .spawn()
         .map_err(|e| KhError::CommandFailed(format!("无法执行 {}：{}", exe.display(), e)))?;
-    Ok((
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stdout).to_string(),
-        String::from_utf8_lossy(&out.stderr).to_string(),
-    ))
+
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let out_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut s) = stdout_pipe {
+            let _ = s.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut s) = stderr_pipe {
+            let _ = s.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let start = Instant::now();
+    let mut timed_out = false;
+    let mut exit_code = -1;
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) => {
+                exit_code = st.code().unwrap_or(-1);
+                break;
+            }
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    timed_out = true;
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(KhError::CommandFailed(format!(
+                    "等待 {} 退出失败：{}",
+                    exe.display(),
+                    e
+                )));
+            }
+        }
+    }
+
+    let out_buf = out_thread.join().unwrap_or_default();
+    let err_buf = err_thread.join().unwrap_or_default();
+    Ok(CmdOutput {
+        code: exit_code,
+        stdout: String::from_utf8_lossy(&out_buf).to_string(),
+        stderr: String::from_utf8_lossy(&err_buf).to_string(),
+        timed_out,
+    })
 }
 
 /// 供 UI 展示的 agent 相关命令（透明化，让用户知道程序会调用什么）

@@ -286,8 +286,8 @@ export function agentStop() {
   return call('agent_stop')
 }
 
-export function agentAddKey(filename, lifetime = 0) {
-  return call('agent_add_key', { filename, lifetime })
+export function agentAddKey(filename, lifetime = 0, passphrase = '') {
+  return call('agent_add_key', { filename, lifetime, passphrase: passphrase || null })
 }
 
 export function agentRemoveKey(filename) {

@@ -428,8 +428,21 @@ async function copyText(text, label) {
 /* agent 操作 */
 const agentBusy = ref(false)
 
-async function addToAgent(k) {
-  if (agentBusy.value) return
+/* 带口令密钥：先弹窗收集口令，再验证并加入 agent（口令不落盘、不进日志） */
+const agentPassOpen = ref(false)
+const agentPassTarget = ref(null)
+const agentPass = ref('')
+const agentPassError = ref('')
+
+watch(agentPassOpen, (open) => {
+  if (!open) {
+    agentPass.value = ''
+    agentPassError.value = ''
+    agentPassTarget.value = null
+  }
+})
+
+async function loadKeyToAgent(k, passphrase = '') {
   agentBusy.value = true
   try {
     await store.refreshAgent()
@@ -441,14 +454,41 @@ async function addToAgent(k) {
       }
       await store.refreshAgent()
     }
-    await api.agentAddKey(k.filename, 0)
+    await api.agentAddKey(k.filename, 0, passphrase)
     toast.push(`已把 ${k.filename} 加载到 ssh-agent`, 'success')
     await store.refreshAgent()
+    return ''
   } catch (e) {
-    toast.push(e.message || '加入 agent 失败', 'danger')
+    return e.message || '加入 agent 失败'
   } finally {
     agentBusy.value = false
   }
+}
+
+async function addToAgent(k) {
+  if (agentBusy.value) return
+  if (k.hasPassphrase) {
+    agentPassTarget.value = k
+    agentPass.value = ''
+    agentPassError.value = ''
+    agentPassOpen.value = true
+    return
+  }
+  const err = await loadKeyToAgent(k)
+  if (err) toast.push(err, 'danger')
+}
+
+async function confirmAgentPassphrase() {
+  const k = agentPassTarget.value
+  if (!k || agentBusy.value || !agentPass.value) return
+  const err = await loadKeyToAgent(k, agentPass.value)
+  // 无论成功失败都立刻清掉输入框中的口令
+  agentPass.value = ''
+  if (err) {
+    agentPassError.value = err
+    return
+  }
+  agentPassOpen.value = false
 }
 
 async function removeFromAgent(k) {
@@ -1249,6 +1289,45 @@ defineExpose({ load })
         >
           <span v-if="passBusy" class="anx-btn__spinner" />
           保存
+        </button>
+      </template>
+    </AppModal>
+
+    <!-- 带口令密钥：加入 ssh-agent 前验证口令 -->
+    <AppModal v-model="agentPassOpen" title="输入密钥口令" :dismissable="!agentBusy">
+      <div class="kh-form">
+        <p class="anx-t-sm anx-t-muted">
+          密钥 <code class="kh-code-inline">{{ agentPassTarget?.filename }}</code> 受口令保护。
+          加载到 ssh-agent 前需要验证口令；口令只用于本次验证与加载，
+          不会保存到磁盘、写入日志或出现在命令行参数中。
+        </p>
+        <FieldInput
+          v-model="agentPass"
+          label="密钥口令"
+          required
+          type="password"
+          autocomplete="off"
+          autofocus
+          placeholder="输入口令后按回车"
+          :error="agentPassError"
+          :disabled="agentBusy"
+          @keyup.enter="confirmAgentPassphrase"
+        />
+        <p class="anx-t-xs anx-t-muted">
+          验证通过后密钥由 ssh-agent 在内存中托管，本次会话内无需重复输入口令。
+        </p>
+      </div>
+      <template #footer>
+        <button class="anx-btn anx-btn--ghost" :disabled="agentBusy" @click="agentPassOpen = false">
+          取消
+        </button>
+        <button
+          class="anx-btn anx-btn--primary"
+          :disabled="agentBusy || !agentPass"
+          @click="confirmAgentPassphrase"
+        >
+          <span v-if="agentBusy" class="anx-btn__spinner" />
+          验证并加载
         </button>
       </template>
     </AppModal>

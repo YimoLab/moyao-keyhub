@@ -24,6 +24,8 @@ const props = withDefaults(
     ariaLabel?: string
     /** 悬停提示（长内容输入框显示不全时用） */
     title?: string
+    /** 弹窗打开时自动聚焦此输入框（配合 AppModal 的 data-autofocus 查找） */
+    autofocus?: boolean
   }>(),
   { type: 'text', rows: 3, spellcheck: true, modelValue: '' },
 )
@@ -58,6 +60,8 @@ function onInput(e: Event) {
       :required="required"
       :disabled="disabled"
       :spellcheck="spellcheck"
+      :autofocus="autofocus"
+      :data-autofocus="autofocus ? '' : undefined"
       :aria-invalid="error ? 'true' : undefined"
       :aria-describedby="hint ? fieldId + '_hint' : undefined"
       @input="onInput"
@@ -91,6 +95,8 @@ function onInput(e: Event) {
       :inputmode="inputmode"
       :aria-label="ariaLabel"
       :title="title"
+      :autofocus="autofocus"
+      :data-autofocus="autofocus ? '' : undefined"
       :aria-invalid="error ? 'true' : undefined"
       :aria-describedby="hint ? fieldId + '_hint' : undefined"
       @input="onInput"

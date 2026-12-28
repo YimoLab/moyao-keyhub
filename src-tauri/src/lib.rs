@@ -510,9 +510,16 @@ fn agent_stop() -> KhResult<AgentStatus> {
 }
 
 /// 把密钥加入 agent
+///
+/// `passphrase` 仅用于带口令保护的密钥；后端只把它通过环境变量交给
+/// SSH_ASKPASS 子进程，不写入日志、审计或磁盘。
 #[tauri::command(async)]
-fn agent_add_key(filename: String, lifetime: Option<u32>) -> KhResult<AgentStatus> {
-    agent::add_key(&filename, lifetime.unwrap_or(0))
+fn agent_add_key(
+    filename: String,
+    lifetime: Option<u32>,
+    passphrase: Option<String>,
+) -> KhResult<AgentStatus> {
+    agent::add_key(&filename, lifetime.unwrap_or(0), passphrase.as_deref())
 }
 
 /// 从 agent 移除密钥
