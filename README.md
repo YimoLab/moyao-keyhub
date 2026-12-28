@@ -92,7 +92,7 @@
 把权限、口令、agent、备份与审计放在一个页面。
 
 - 0–100 安全评分 + 权限 / 口令 / agent / 备份四维进度
-- ssh-agent 启停、开机自启、密钥装载与移除
+- ssh-agent 启停、开机自启、密钥装载与移除；带口令的密钥可在应用内输入口令后加载（经 `SSH_ASKPASS` 校验并传给 `ssh-add`，口令不落命令行、日志或磁盘）
 - AES-256-GCM + Argon2id 加密全量备份（`.khbak`），支持检视、恢复、删除
 - JSONL 审计日志，可按类别/结果筛选、导出带 BOM 的 CSV、按保留期清理
 - 数据不可读取时明确显示「无法评估」，绝不伪造分数
@@ -182,7 +182,7 @@ node scripts/interact_check.mjs http://localhost:5199/#/key-vault
 
 1. **私钥零副本**：不缓存私钥内容，不写临时文件。
 2. **明文读取需显式确认**：查看私钥前必须二次确认，每次调用写 `warn` 级审计。
-3. **口令不落命令行**：带口令的密钥拒绝自动加入 `ssh-add`（参数会被其它进程读到）。
+3. **口令不落命令行**：带口令的密钥加入 `ssh-add` 时，口令只通过环境变量交给墨钥自身的 `SSH_ASKPASS` 辅助模式，先用 `ssh-keygen -y` 校验再加载；口令不进入命令行参数、审计日志或磁盘。
 4. **路径穿越防御**：文件名白名单 + 拒绝 `.` 开头与 `..`，绝对路径只在 Rust 侧计算。
 5. **命令注入防御**：`core.sshCommand` 拒绝 `;` `&` `|` `` ` `` `$` 等元字符。
 6. **原子写**：配置文件先写 `.tmp` 再 `rename`，避免半截文件。
@@ -444,7 +444,7 @@ curl -L https://github.com/YimoLab/moyao-keyhub/releases/latest/download/latest.
 #    不能是 untagged-...
 
 # 3. 安装包可下载（HTTP 200）
-curl -IL https://github.com/YimoLab/moyao-keyhub/releases/download/v0.2.22/KeyHub_0.2.22_x64-setup.exe
+curl -IL https://github.com/YimoLab/moyao-keyhub/releases/download/v0.2.23/KeyHub_0.2.23_x64-setup.exe
 
 # 4. latest.json 中的 signature 与 Release 里的 .sig 内容完全一致
 ```
