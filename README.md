@@ -92,7 +92,7 @@
 把权限、口令、agent、备份与审计放在一个页面。
 
 - 0–100 安全评分 + 权限 / 口令 / agent / 备份四维进度
-- ssh-agent 启停、开机自启、密钥装载与移除；带口令的密钥可在应用内输入口令后加载（经 `SSH_ASKPASS` 校验并传给 `ssh-add`，口令不落命令行、日志或磁盘）
+- ssh-agent 启停、开机自启、密钥装载与移除；带口令的密钥可在应用内输入口令后加载（经 `SSH_ASKPASS` 校验并传给 `ssh-add`，口令不落命令行、日志或磁盘）；删除密钥时同步从 agent 移除对应身份，agent 中不属于密钥库的外部 / 已失效身份会标记并可单独移除
 - AES-256-GCM + Argon2id 加密全量备份（`.khbak`），支持检视、恢复、删除
 - JSONL 审计日志，可按类别/结果筛选、导出带 BOM 的 CSV、按保留期清理
 - 数据不可读取时明确显示「无法评估」，绝不伪造分数
@@ -444,7 +444,7 @@ curl -L https://github.com/YimoLab/moyao-keyhub/releases/latest/download/latest.
 #    不能是 untagged-...
 
 # 3. 安装包可下载（HTTP 200）
-curl -IL https://github.com/YimoLab/moyao-keyhub/releases/download/v0.2.23/KeyHub_0.2.23_x64-setup.exe
+curl -IL https://github.com/YimoLab/moyao-keyhub/releases/download/v0.2.24/KeyHub_0.2.24_x64-setup.exe
 
 # 4. latest.json 中的 signature 与 Release 里的 .sig 内容完全一致
 ```
