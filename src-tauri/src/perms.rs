@@ -100,9 +100,18 @@ mod imp {
     use super::*;
     use std::process::Command;
 
-    /// 当前用户名（DOMAIN\user 形式）
+    /// 当前用户（DOMAIN\user 形式）
+    ///
+    /// 只传 USERNAME 时，在存在同名账户 / 域账户的机器上 icacls 可能无法解析；
+    /// 传 DOMAIN\user 可以避免把当前用户匹配到错误的账户。
     fn current_user() -> String {
-        std::env::var("USERNAME").unwrap_or_else(|_| ".".into())
+        let user = std::env::var("USERNAME").unwrap_or_else(|_| ".".into());
+        match std::env::var("USERDOMAIN") {
+            Ok(domain) if !domain.trim().is_empty() => {
+                format!("{}\\{}", domain.trim(), user.trim())
+            }
+            _ => user,
+        }
     }
 
     fn run_icacls(args: &[&str]) -> KhResult<String> {
@@ -125,7 +134,21 @@ mod imp {
         let _ = is_dir;
         // 读取 ACL，判断是否仍存在继承条目或 Builtin 组条目
         let p = path.to_string_lossy().to_string();
-        let out = run_icacls(&[&p])?;
+        let out = match run_icacls(&[&p]) {
+            Ok(o) => o,
+            Err(_) => {
+                // 读不到 ACL（典型：文件属主不是当前用户 / ACL 损坏）不能跳过，
+                // 否则 unknown 状态会被当成「没有问题」隐藏起来。
+                return Ok(PermInfo {
+                    is_dir,
+                    display: "no-access".into(),
+                    compliant: false,
+                    need_fix: true,
+                    group_or_other_readable: false,
+                    ..Default::default()
+                });
+            }
+        };
 
         // icacls 输出形如：
         //   C:\path NT AUTHORITY\SYSTEM:(I)(F)
@@ -175,8 +198,11 @@ mod imp {
         let user = format!("{}:(F)", current_user());
 
         // 1) 关闭继承并移除所有继承来的权限
-        // 2) 重置为仅当前用户完全控制
-        run_icacls(&[&p, "/inheritance:r", "/grant:r", &user, "/T", "/C", "/Q"])?;
+        // 2) 只对传入的这一个路径授权，绝不加 /T 递归：
+        //    修复 ~/.ssh 时会连带重写 config、known_hosts、私钥等全部子文件的 ACL，
+        //    一旦某个文件无法授权（属主异常 / 被占用），它的继承权限已被移除，
+        //    会直接变成不可访问（known_hosts 损坏即可能由此引发）。
+        run_icacls(&[&p, "/inheritance:r", "/grant:r", &user, "/Q"])?;
         Ok(())
     }
 

@@ -255,6 +255,11 @@ export function knownHostsEntries(host) {
   return call('known_hosts_entries', { host })
 }
 
+/** 重建无法读写的 known_hosts（损坏文件改名备份，ssh 下次连接自动重建） */
+export function repairKnownHosts() {
+  return call('repair_known_hosts')
+}
+
 /** 从 known_hosts 移除某主机 */
 export function removeKnownHost(host) {
   return call('remove_known_host', { host })

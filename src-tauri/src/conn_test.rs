@@ -608,6 +608,9 @@ fn diagnose(
                 }
             }
         }
+        if let Some(kh) = known_hosts_diagnosis() {
+            d.push(kh);
+        }
         return d;
     }
 
@@ -842,7 +845,50 @@ fn diagnose(
         });
     }
 
+    // known_hosts 不可读写不会让 accept-new 的测试失败，但会让用户在实际
+    // git / 终端连接时反复遇到主机指纹确认或 Host key verification failed
+    if let Some(kh) = known_hosts_diagnosis() {
+        d.push(kh);
+    }
+
     d
+}
+
+/// 检查 `~/.ssh/known_hosts` 是否可正常读写。
+///
+/// 测试命令使用 `StrictHostKeyChecking=accept-new` + `LogLevel=ERROR`：
+/// 即使 known_hosts 因 ACL 损坏而无法读取/写入，ssh 仍能完成认证并返回成功，
+/// 但实际 git / 终端里的默认 `ask` 策略会读不到主机记录，于是反复弹出
+/// 「The authenticity of host ... can't be established」或直接校验失败。
+/// 因此这里主动探测，把「测试成功但 known_hosts 坏了」明确暴露给用户。
+fn known_hosts_diagnosis() -> Option<Diagnosis> {
+    let Ok(dir) = paths::ssh_dir() else {
+        return None;
+    };
+    if !dir.is_dir() {
+        return None;
+    }
+    let p = dir.join("known_hosts");
+    let existed = p.exists();
+    let probe = std::fs::OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(&p);
+    match probe {
+        Ok(_) => None,
+        Err(e) => Some(Diagnosis {
+            level: "warn".into(),
+            title: "known_hosts 无法正常读写".into(),
+            detail: format!(
+                "无法{} ~/.ssh/known_hosts（{}）。本次测试因使用 accept-new 仍可能显示成功，但 git / 终端里的默认 ssh 会读不到已有主机记录，导致反复弹出主机指纹确认或报 Host key verification failed",
+                if existed { "读写" } else { "创建" },
+                e
+            ),
+            fix: "点击下方按钮把损坏的 known_hosts 改名备份后由 ssh 自动重建；若仍失败，请以管理员身份在终端执行 icacls 修复权限".into(),
+            action: "repair-known-hosts".into(),
+        }),
+    }
 }
 
 fn one_line_summary(success: bool, kind: RemoteKind, d: &[Diagnosis], timed_out: bool) -> String {
@@ -902,19 +948,33 @@ fn known_hosts_host_field_matches(field: &str, host: &str) -> bool {
     })
 }
 
+/// 读取 known_hosts 全文，把权限类错误翻译成可操作的提示
+fn read_known_hosts(p: &std::path::Path) -> KhResult<String> {
+    std::fs::read_to_string(p).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::PermissionDenied {
+            KhError::Permission(
+                "无法读取 ~/.ssh/known_hosts（权限被拒绝）。文件 ACL 可能已损坏，可在「连接测试」诊断中点击「重建 known_hosts」".into(),
+            )
+        } else {
+            KhError::Io(format!("读取 known_hosts 失败：{}", e))
+        }
+    })
+}
+
 /// 读取 known_hosts 中与某主机相关的行（诊断用，只保留主机名与算法，不泄漏密钥）
-pub fn known_hosts_entries(host: &str) -> Vec<String> {
-    let Ok(dir) = paths::ssh_dir() else {
-        return Vec::new();
-    };
-    let Ok(txt) = std::fs::read_to_string(dir.join("known_hosts")) else {
-        return Vec::new();
-    };
+pub fn known_hosts_entries(host: &str) -> KhResult<Vec<String>> {
+    let dir = paths::ssh_dir()?;
+    let p = dir.join("known_hosts");
+    if !p.is_file() {
+        return Ok(Vec::new());
+    }
+    let txt = read_known_hosts(&p)?;
     let h = host.trim();
     if h.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    txt.lines()
+    Ok(txt
+        .lines()
         .filter(|l| {
             l.split_whitespace()
                 .next()
@@ -927,7 +987,50 @@ pub fn known_hosts_entries(host: &str) -> Vec<String> {
             let algo = it.next().unwrap_or("");
             format!("{} {}", first, algo)
         })
-        .collect()
+        .collect())
+}
+
+/// 重建无法读写的 known_hosts：把损坏文件改名为备份，交给 ssh 下次连接时自动重建。
+pub fn repair_known_hosts() -> KhResult<String> {
+    let dir = paths::ssh_dir()?;
+    paths::ensure_dir(&dir)?;
+    let p = dir.join("known_hosts");
+    if !p.exists() {
+        return Ok("~/.ssh/known_hosts 不存在，下次连接时 ssh 会自动创建".into());
+    }
+    let probe = std::fs::OpenOptions::new()
+        .read(true)
+        .append(true)
+        .open(&p);
+    if probe.is_ok() {
+        return Ok("~/.ssh/known_hosts 当前可正常读写，无需重建".into());
+    }
+    drop(probe);
+
+    let bak_name = format!(
+        "known_hosts.keyhub-broken-{}.bak",
+        crate::time_util::file_stamp()
+    );
+    let bak = dir.join(&bak_name);
+    std::fs::rename(&p, &bak).map_err(|e| {
+        KhError::Permission(format!(
+            "无法移走 ~/.ssh/known_hosts（{}）。请以管理员身份在终端执行 icacls \"{}\" /reset，或手动删除该文件后重试",
+            e,
+            p.to_string_lossy()
+        ))
+    })?;
+    crate::audit::log(
+        crate::audit::CAT_CONNECT,
+        "knownhosts.repair",
+        "重建 known_hosts（原文件已改名备份）",
+        "warn",
+        "~/.ssh/known_hosts",
+        &bak_name,
+    );
+    Ok(format!(
+        "已将损坏的 known_hosts 备份为 {}，下次连接时 ssh 会自动重建",
+        bak_name
+    ))
 }
 
 /// 从 known_hosts 移除某主机的所有条目（主机指纹变更后的标准处置）
@@ -948,7 +1051,7 @@ pub fn remove_known_host(host: &str) -> KhResult<usize> {
     ));
     std::fs::copy(&p, &bak)?;
 
-    let txt = std::fs::read_to_string(&p)?;
+    let txt = read_known_hosts(&p)?;
     let mut kept = Vec::new();
     let mut removed = 0usize;
     for line in txt.lines() {
@@ -968,7 +1071,12 @@ pub fn remove_known_host(host: &str) -> KhResult<usize> {
         if !s.is_empty() {
             s.push('\n');
         }
-        std::fs::write(&p, s.as_bytes())?;
+        std::fs::write(&p, s.as_bytes()).map_err(|e| {
+            KhError::Permission(format!(
+                "写入 ~/.ssh/known_hosts 失败：{}。可在「连接测试」诊断中点击「重建 known_hosts」",
+                e
+            ))
+        })?;
         crate::audit::log(
             crate::audit::CAT_SECURITY,
             "knownhosts.remove",

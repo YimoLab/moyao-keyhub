@@ -246,6 +246,14 @@ async function runAction(action) {
     case 'show-known-hosts':
       await showKnownHosts()
       break
+    case 'repair-known-hosts':
+      try {
+        const msg = await api.repairKnownHosts()
+        toast.push(msg, 'success')
+      } catch (e) {
+        toast.push(e.message || '重建 known_hosts 失败', 'danger')
+      }
+      break
     case 'open-config':
       router.push('/config')
       toast.push('请在 SSH Config 中修改该 Host 的 User', 'info')
@@ -365,6 +373,7 @@ function actionLabel(action) {
       'retry-longer': '延长超时',
       'retry-verbose': '开启详细模式重试',
       'show-known-hosts': '查看 known_hosts',
+      'repair-known-hosts': '重建 known_hosts',
       'check-port': '检查端口',
       'open-config': '去修改 config',
     }[action] || '处理'

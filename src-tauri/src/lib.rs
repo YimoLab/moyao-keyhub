@@ -465,8 +465,14 @@ fn ssh_available() -> bool {
 
 /// 查看某主机在 known_hosts 中的记录
 #[tauri::command]
-fn known_hosts_entries(host: String) -> Vec<String> {
+fn known_hosts_entries(host: String) -> KhResult<Vec<String>> {
     conn_test::known_hosts_entries(&host)
+}
+
+/// 重建无法读写的 known_hosts（损坏文件改名备份，ssh 下次连接自动重建）
+#[tauri::command]
+fn repair_known_hosts() -> KhResult<String> {
+    conn_test::repair_known_hosts()
 }
 
 /// 从 known_hosts 移除某主机
@@ -914,6 +920,7 @@ pub fn run() {
             clear_test_history,
             ssh_available,
             known_hosts_entries,
+            repair_known_hosts,
             remove_known_host,
             platform,
             // agent

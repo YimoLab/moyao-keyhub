@@ -74,8 +74,8 @@
 权限不合规时，不用去记 `icacls` 或 `chmod` 的参数。
 
 - 体检目录、私钥、`config`、`known_hosts`、`authorized_keys`
-- 不合规项优先展示，可单项或一键全部修复
-- Windows 用 `icacls` 关闭继承并仅授权当前用户，Unix 用 `chmod`
+- 不合规项优先展示，可单项或一键全部修复；ACL 损坏到无法读取的文件会显示为「无法访问」而不是被跳过
+- Windows 用 `icacls` 关闭继承并仅授权当前用户（仅作用于目标路径，不递归改写其它文件），Unix 用 `chmod`
 
 ### 连通测试与诊断
 
@@ -85,6 +85,7 @@
 - 执行前展示完整 `ssh` 命令（不联网预览）
 - 实时终端输出 + 耗时 + 退出码
 - 覆盖超时、拒绝连接、DNS 失败、公钥被拒、agent 未运行、权限过宽、主机指纹变更等十类故障，逐条给出修复动作
+- 主动检查 `known_hosts` 是否可读写；即使 `accept-new` 下测试显示成功，也会提醒 known_hosts 损坏（否则 git / 终端会反复弹出主机指纹确认），并可一键改名重建
 
 ### 安全中心
 
@@ -443,7 +444,7 @@ curl -L https://github.com/YimoLab/moyao-keyhub/releases/latest/download/latest.
 #    不能是 untagged-...
 
 # 3. 安装包可下载（HTTP 200）
-curl -IL https://github.com/YimoLab/moyao-keyhub/releases/download/v0.2.21/KeyHub_0.2.21_x64-setup.exe
+curl -IL https://github.com/YimoLab/moyao-keyhub/releases/download/v0.2.22/KeyHub_0.2.22_x64-setup.exe
 
 # 4. latest.json 中的 signature 与 Release 里的 .sig 内容完全一致
 ```

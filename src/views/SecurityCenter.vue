@@ -66,6 +66,7 @@ function onBackupPageSize(n) {
 const checks = computed(() => {
   const dirCheck = perms.value.find((p) => p.isDir && p.name.includes('.ssh'))
   const badPerms = perms.value.filter((p) => p.needFix)
+  const noAccessPerms = perms.value.filter((p) => p.display === 'no-access')
   const noPass = keys.value.filter((k) => !k.hasPassphrase)
   const hasBackup = backups.value.length > 0
   const agentOk = !!agent.value?.running
@@ -96,10 +97,15 @@ const checks = computed(() => {
       value: badPerms.length ? `${badPerms.length} 项异常` : '全部合规',
       expect: '私钥应为 600',
       detail: badPerms.length
-        ? `OpenSSH 可能拒绝加载权限过宽的私钥，且存在被读取风险（${badPerms
-            .slice(0, 3)
-            .map((p) => p.prettyPath)
-            .join('、')}${badPerms.length > 3 ? ' 等' : ''}）`
+        ? noAccessPerms.length
+          ? `有 ${noAccessPerms.length} 项无法读取权限（${noAccessPerms
+              .slice(0, 3)
+              .map((p) => p.prettyPath)
+              .join('、')}${noAccessPerms.length > 3 ? ' 等' : ''}），属主或 ACL 可能已损坏；known_hosts 损坏会导致 git 反复弹出主机指纹确认`
+          : `OpenSSH 可能拒绝加载权限过宽的私钥，且存在被读取风险（${badPerms
+              .slice(0, 3)
+              .map((p) => p.prettyPath)
+              .join('、')}${badPerms.length > 3 ? ' 等' : ''}）`
         : '所有密钥文件仅属主可读写',
       action: badPerms.length ? 'fix-perms' : null,
       actionLabel: `修复 ${badPerms.length} 项`,

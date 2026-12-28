@@ -820,8 +820,13 @@ pub fn enable_windows_openssh() -> KhResult<String> {
 /// 确保 `~/.ssh` 存在且权限达标（供电商其它模块复用）
 pub fn ensure_ssh_dir() -> KhResult<PathBuf> {
     let dir = paths::ssh_dir()?;
+    let existed = dir.is_dir();
     paths::ensure_dir(&dir)?;
-    let _ = perms::fix(&dir, true);
+    // 只在新建或权限确实不合规时收紧；不要每次操作都重写 ACL
+    let compliant = existed && perms::stat(&dir, true).map(|p| p.compliant).unwrap_or(false);
+    if !compliant {
+        let _ = perms::fix(&dir, true);
+    }
     debug_assert!(DIR_MODE == 0o700);
     Ok(dir)
 }
